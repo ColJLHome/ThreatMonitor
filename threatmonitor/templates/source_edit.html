@@ -16,6 +16,12 @@
       </select>
     </label>
     <label class="field"><span>URL</span><input type="url" name="url" value="{{ src.url }}" required></label>
+    {% if src.kind == 'nvd' %}
+    <input type="hidden" name="has_nvd_key" value="1">
+    <label class="field"><span>NVD API key <small>optional, makes CVE lookups about ten times faster</small></span>
+      <input name="nvd_api_key" value="{{ nvd_api_key }}" autocomplete="off" spellcheck="false">
+      <small class="hint">Request a free key at <a href="https://nvd.nist.gov/developers/request-an-api-key" target="_blank" rel="noopener">nvd.nist.gov</a>. Without one, each search term adds about six seconds to a scan. This is the same key as on the Settings page.</small></label>
+    {% endif %}
     <label class="check"><input type="checkbox" name="enabled" value="1" {% if src.enabled %}checked{% endif %}><span>Check this source during scans</span></label>
     <div class="form-actions">
       <button class="btn btn-primary">Save changes</button>

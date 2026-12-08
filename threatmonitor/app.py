@@ -494,14 +494,15 @@ def source_create(name: str = Form(...), kind: str = Form("rss"), url: str = For
 def source_edit(request: Request, sid: int):
     with get_conn() as conn:
         src = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+        nvd_api_key = get_settings(conn).get("nvd_api_key", "")
     if not src:
         return redirect("/sources", "That source no longer exists.", "error")
-    return render(request, "source_edit.html", src=src)
+    return render(request, "source_edit.html", src=src, nvd_api_key=nvd_api_key)
 
 
 @app.post("/sources/{sid}")
 def source_update(sid: int, name: str = Form(...), kind: str = Form(...), url: str = Form(...),
-                  enabled: str = Form("")):
+                  enabled: str = Form(""), nvd_api_key: str = Form(""), has_nvd_key: str = Form("")):
     if kind not in SCRAPERS or not url.strip().startswith(("http://", "https://")):
         return redirect(f"/sources/{sid}", "Choose a type and enter a URL starting with http:// or https://.", "error")
     try:
@@ -511,6 +512,8 @@ def source_update(sid: int, name: str = Form(...), kind: str = Form(...), url: s
                          (sid, url.strip(), kind))
             conn.execute("UPDATE sources SET name=?, kind=?, url=?, enabled=? WHERE id=?",
                          (name.strip(), kind, url.strip(), 1 if enabled else 0, sid))
+            if has_nvd_key:  # the key field is only shown for NVD sources
+                set_setting(conn, "nvd_api_key", nvd_api_key.strip())
     except sqlite3.IntegrityError:
         return redirect(f"/sources/{sid}", f"A source called {name} already exists.", "error")
     return redirect("/sources", f"Saved {name.strip()}.")
