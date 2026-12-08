@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Emails sent · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <h1>Emails sent</h1>
+  {% if not smtp_ok %}<p class="callout">No SMTP server is set up, so digests are recorded here but not delivered. <a href="/settings">Set up email</a></p>{% endif %}
+</header>
+
+{% if notes %}
+<ol class="mail-log">
+  {% for n in notes %}
+  <li>
+    <details>
+      <summary>
+        <span class="status status-{{ 'ok' if n.status == 'sent' else ('error' if n.status == 'error' else 'idle') }}">
+          {{ {'sent': 'Sent', 'logged': 'Not sent', 'error': 'Failed'}[n.status] }}</span>
+        <span class="mail-to">{{ n.recipient }}</span>
+        <span class="mail-subject">{{ n.subject }}</span>
+        <span class="sub num">{{ n.created_at|short_date }}</span>
+      </summary>
+      {% if n.error %}<p class="warn-text">{{ n.error }}</p>{% endif %}
+      <pre class="mail-body">{{ n.body }}</pre>
+    </details>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<section class="empty">
+  <h2>No emails yet</h2>
+  <p>A digest is prepared for each owner whenever a scan finds new items for their software.</p>
+</section>
+{% endif %}
+
+<h2 class="section-title">Recent scans</h2>
+<div class="table-wrap">
+<table class="ledger compact">
+  <thead><tr><th scope="col">Started</th><th scope="col">Trigger</th><th scope="col">Finished</th><th scope="col" class="num">New items</th></tr></thead>
+  <tbody>
+  {% for r in runs %}
+    <tr><td class="num">{{ r.started_at|short_date }}</td><td>{{ {'schedule': 'Scheduled', 'manual': 'Scan now', 'cli': 'Command line'}.get(r.trigger, r.trigger) }}</td>
+      <td>{% if r.finished_at %}{{ r.finished_at|ago }}{% else %}<span class="quiet">Running</span>{% endif %}</td><td class="num">{{ r.new_findings }}</td></tr>
+  {% else %}
+    <tr><td colspan="4" class="quiet">No scans yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

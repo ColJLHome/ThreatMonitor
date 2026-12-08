@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Settings · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head"><h1>Settings</h1></header>
+
+<form class="form-stack settings" method="post" action="/settings">
+  <fieldset class="group">
+    <legend>Scanning</legend>
+    <label class="field"><span>Scan every <small>minutes, 0 turns off scheduled scans</small></span>
+      <input type="number" min="0" name="scan_interval_minutes" value="{{ s.scan_interval_minutes }}"></label>
+    <label class="field"><span>Look back <small>days of history to check each scan</small></span>
+      <input type="number" min="1" max="120" name="lookback_days" value="{{ s.lookback_days }}"></label>
+    <label class="field"><span>NVD API key <small>optional, makes CVE lookups about ten times faster</small></span>
+      <input name="nvd_api_key" value="{{ s.nvd_api_key }}" autocomplete="off" spellcheck="false">
+      <small class="hint">Request a free key at nvd.nist.gov/developers/request-an-api-key. Without one, each search term adds about six seconds to a scan.</small></label>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Email</legend>
+    {% if not smtp_ok %}<p class="callout">Emails are not being sent yet. Until an SMTP server is set up, each digest is recorded on the Emails sent page instead.</p>{% endif %}
+    <label class="check"><input type="checkbox" name="notify_enabled" value="1" {% if s.notify_enabled == '1' %}checked{% endif %}><span>Email owners after each scan</span></label>
+    <label class="field"><span>SMTP server</span><input name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.office365.com"></label>
+    <label class="field"><span>Port</span><input type="number" name="smtp_port" value="{{ s.smtp_port }}"></label>
+    <label class="check"><input type="checkbox" name="smtp_starttls" value="1" {% if s.smtp_starttls == '1' %}checked{% endif %}><span>Use STARTTLS <small>port 465 always uses TLS</small></span></label>
+    <label class="field"><span>Username</span><input name="smtp_username" value="{{ s.smtp_username }}" autocomplete="off"></label>
+    <label class="field"><span>Password <small>{{ 'saved, leave blank to keep it' if s.smtp_password else 'not set' }}</small></span>
+      <input type="password" name="smtp_password" autocomplete="new-password"></label>
+    {% if s.smtp_password %}<label class="check"><input type="checkbox" name="clear_password" value="1"><span>Clear saved password</span></label>{% endif %}
+    <label class="field"><span>From address</span><input type="email" name="smtp_from" value="{{ s.smtp_from }}" placeholder="threatmonitor@example.com"></label>
+  </fieldset>
+
+  <div class="form-actions"><button class="btn btn-primary">Save settings</button></div>
+</form>
+
+<form class="add-row test-mail" method="post" action="/settings/test-email">
+  <h2 class="add-title">Send a test email</h2>
+  <label class="field wide"><span>To</span><input type="email" name="to" required placeholder="you@example.com"></label>
+  <button class="btn" {% if not smtp_ok %}disabled title="Save SMTP settings first"{% endif %}>Send test email</button>
+</form>
+{% endblock %}

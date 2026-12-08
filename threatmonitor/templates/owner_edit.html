@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ owner.name }} · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <a class="back" href="/owners">Owners</a>
+  <h1>{{ owner.name }}</h1>
+</header>
+
+<div class="split">
+  <form class="form-stack" method="post" action="/owners/{{ owner.id }}">
+    <label class="field"><span>Name</span><input name="name" value="{{ owner.name }}" required></label>
+    <label class="field"><span>Email</span><input type="email" name="email" value="{{ owner.email }}" required></label>
+
+    <fieldset class="field checks">
+      <legend>Software they own</legend>
+      {% for s in software %}
+      <label class="check"><input type="checkbox" name="software_ids" value="{{ s.id }}" {% if s.id in assigned %}checked{% endif %}>
+        <span>{{ s.name }}{% if s.vendor %} <small>{{ s.vendor }}</small>{% endif %}</span></label>
+      {% else %}
+      <p class="quiet">No software yet. <a href="/software">Add software</a> first.</p>
+      {% endfor %}
+    </fieldset>
+
+    <label class="check"><input type="checkbox" name="active" value="1" {% if owner.active %}checked{% endif %}>
+      <span>Send notifications</span></label>
+
+    <div class="form-actions">
+      <button class="btn btn-primary">Save changes</button>
+      <a class="btn btn-quiet" href="/owners">Cancel</a>
+    </div>
+  </form>
+
+  <aside class="side">
+    <form class="danger" method="post" action="/owners/{{ owner.id }}/delete">
+      <button class="btn btn-danger" data-confirm="Remove {{ owner.name }}? Their software stays on the list.">Remove {{ owner.name }}</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

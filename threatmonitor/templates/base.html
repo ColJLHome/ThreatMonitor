@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ThreatMonitor{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-scanning="{{ '1' if scanning else '0' }}">
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="frame">
+    <nav class="rail" aria-label="Main">
+      <a class="wordmark" href="/">Threat<br>Monitor</a>
+      <ul>
+        <li><a href="/" {% if nav == 'findings' %}aria-current="page"{% endif %}>Findings</a></li>
+        <li><a href="/software" {% if nav == 'software' %}aria-current="page"{% endif %}>Software</a></li>
+        <li><a href="/owners" {% if nav.startswith('owner') %}aria-current="page"{% endif %}>Owners</a></li>
+        <li><a href="/sources" {% if nav.startswith('source') %}aria-current="page"{% endif %}>Sources</a></li>
+        <li><a href="/log" {% if nav == 'log' %}aria-current="page"{% endif %}>Emails sent</a></li>
+        <li><a href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}>Settings</a></li>
+      </ul>
+      <p class="scan-state" id="scan-state" aria-live="polite">
+        {% if scanning %}<span class="pulse" aria-hidden="true"></span>Scanning sources{% endif %}
+      </p>
+    </nav>
+
+    <main id="main">
+      {% if flash %}
+      <p class="flash flash-{{ flash_kind }}" role="status">{{ flash }}</p>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

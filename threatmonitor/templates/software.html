@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Software · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <h1>Software</h1>
+  <p class="quiet">Each package is matched by its name and any extra search terms, such as product aliases or component names.</p>
+</header>
+
+<form class="add-row" method="post" action="/software">
+  <h2 class="add-title">Add software</h2>
+  <label class="field">
+    <span>Name</span>
+    <input name="name" required placeholder="e.g. Fortinet FortiOS" autocomplete="off">
+  </label>
+  <label class="field">
+    <span>Vendor <small>filters CVEs</small></span>
+    <input name="vendor" placeholder="Fortinet" autocomplete="off">
+  </label>
+  <label class="field wide">
+    <span>Extra search terms <small>comma separated</small></span>
+    <input name="keywords" placeholder="FortiOS, FortiGate" autocomplete="off">
+  </label>
+  {% if owners %}
+  <div class="field">
+    <span id="owners-label">Owners</span>
+    <details class="picker">
+      <summary aria-labelledby="owners-label" data-empty="Choose owners">Choose owners</summary>
+      <div class="picker-menu">
+        {% for o in owners %}
+        <label class="check"><input type="checkbox" name="owner_ids" value="{{ o.id }}"><span>{{ o.name }}</span></label>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+  {% endif %}
+  <button class="btn btn-primary">Add</button>
+</form>
+
+{% if rows %}
+<div class="table-wrap">
+<table class="ledger">
+  <thead>
+    <tr><th scope="col">Name</th><th scope="col">Search terms</th><th scope="col">Owners</th>
+        <th scope="col" class="num">New items</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+  </thead>
+  <tbody>
+    {% for s in rows %}
+    <tr class="{{ '' if s.active else 'is-off' }}">
+      <th scope="row">
+        <a href="/software/{{ s.id }}" class="row-title">{{ s.name }}</a>
+        {% if s.vendor %}<span class="sub">{{ s.vendor }}</span>{% endif %}
+        {% if not s.active %}<span class="sub">Paused</span>{% endif %}
+      </th>
+      <td>
+        <ul class="terms">
+          <li>{{ s.name }}</li>
+          {% for k in s.keywords.split(',') if k.strip() %}<li>{{ k.strip() }}</li>{% endfor %}
+        </ul>
+      </td>
+      <td>{% if s.owner_names %}{{ s.owner_names }}{% else %}<span class="warn-text">No owner, nobody is notified</span>{% endif %}</td>
+      <td class="num">{% if s.new_count %}<a href="/?software={{ s.id }}">{{ s.new_count }}</a>{% else %}<span class="quiet">0</span>{% endif %}</td>
+      <td class="row-actions"><a class="btn btn-small btn-quiet" href="/software/{{ s.id }}">Edit</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<section class="empty">
+  <h2>Your watch list is empty</h2>
+  <p>Add the products your organisation runs. Use the vendor's product name, and add aliases as extra search terms.</p>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,494 @@
+"""FastAPI web front end for ThreatMonitor."""
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from . import scanner
+from .db import get_conn, get_settings, init_db, now_iso, set_setting
+from .notifier import send_email, smtp_configured
+from .scrapers import SCRAPERS
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+BASE = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=BASE / "templates")
+SEVERITIES = ["critical", "high", "medium", "low"]
+STATUSES = ["new", "acknowledged", "dismissed"]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    sched = None
+    if os.environ.get("THREATMONITOR_NO_SCHEDULER") != "1":
+        sched = scanner.Scheduler()
+        sched.start()
+    yield
+    if sched:
+        sched.stop()
+
+
+app = FastAPI(title="ThreatMonitor", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def ago(value: str | None) -> str:
+    dt = parse_dt(value)
+    if not dt:
+        return "never"
+    secs = int((datetime.now(timezone.utc) - dt).total_seconds())
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{secs // 60} min ago"
+    if secs < 86400:
+        return f"{secs // 3600} h ago"
+    days = secs // 86400
+    return "yesterday" if days == 1 else f"{days} days ago"
+
+
+def day_label(value: str | None) -> str:
+    dt = parse_dt(value)
+    if not dt:
+        return "Undated"
+    today = datetime.now(timezone.utc).date()
+    d = dt.date()
+    if d == today:
+        return "Today"
+    if d == today - timedelta(days=1):
+        return "Yesterday"
+    return dt.strftime("%A %d %B %Y").replace(" 0", " ")
+
+
+def short_date(value: str | None) -> str:
+    dt = parse_dt(value)
+    return dt.strftime("%d %b %Y, %H:%M UTC") if dt else ""
+
+
+templates.env.filters["ago"] = ago
+templates.env.filters["day_label"] = day_label
+templates.env.filters["short_date"] = short_date
+templates.env.globals["source_kinds"] = {k: v[0] for k, v in SCRAPERS.items()}
+
+
+def render(request: Request, name: str, **ctx) -> HTMLResponse:
+    ctx.setdefault("flash", request.query_params.get("flash"))
+    ctx.setdefault("flash_kind", request.query_params.get("kind", "ok"))
+    ctx["scanning"] = scanner.scan_in_progress()
+    ctx["nav"] = name.split(".")[0].split("_")[0]
+    return templates.TemplateResponse(request, name, ctx)
+
+
+def redirect(path: str, flash: str | None = None, kind: str = "ok", **params) -> RedirectResponse:
+    q = {k: v for k, v in params.items() if v not in (None, "")}
+    if flash:
+        q["flash"] = flash
+        q["kind"] = kind
+    return RedirectResponse(path + (("?" + urlencode(q)) if q else ""), status_code=303)
+
+
+def clean_keywords(raw: str) -> str:
+    parts = [p.strip() for p in raw.replace("\n", ",").split(",")]
+    seen, out = set(), []
+    for p in parts:
+        if p and p.lower() not in seen:
+            seen.add(p.lower())
+            out.append(p)
+    return ", ".join(out)
+
+
+# --------------------------------------------------------------------------- findings
+
+
+@app.get("/", response_class=HTMLResponse)
+def findings_page(request: Request, status: str = "new", software: str = "", severity: str = "",
+                  source: str = "", q: str = ""):
+    where, params = [], []
+    if status in STATUSES:
+        where.append("f.status = ?")
+        params.append(status)
+    if software.isdigit():
+        where.append("f.software_id = ?")
+        params.append(int(software))
+    if severity in SEVERITIES:
+        where.append("f.severity = ?")
+        params.append(severity)
+    elif severity == "none":
+        where.append("f.severity IS NULL")
+    if source.isdigit():
+        where.append("f.source_id = ?")
+        params.append(int(source))
+    if q.strip():
+        where.append("(f.title LIKE ? OR f.summary LIKE ? OR f.cve_id LIKE ?)")
+        params += [f"%{q.strip()}%"] * 3
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""SELECT f.*, s.name AS software_name, src.name AS source_name,
+                       COALESCE(f.published_at, f.found_at) AS sort_at
+                FROM findings f
+                JOIN software s ON s.id = f.software_id
+                LEFT JOIN sources src ON src.id = f.source_id
+                {clause}
+                ORDER BY sort_at DESC LIMIT 300""",
+            params,
+        ).fetchall()
+        software_list = conn.execute("SELECT id, name FROM software ORDER BY name").fetchall()
+        sources = conn.execute("SELECT id, name FROM sources ORDER BY name").fetchall()
+        counts = {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM findings GROUP BY status")}
+        week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        week = conn.execute(
+            "SELECT COUNT(*) n, COUNT(DISTINCT software_id) sw FROM findings "
+            "WHERE status='new' AND COALESCE(published_at, found_at) >= ?", (week_ago,),
+        ).fetchone()
+        start = (datetime.now(timezone.utc) - timedelta(days=29)).date()
+        hist_rows = conn.execute(
+            "SELECT substr(COALESCE(published_at, found_at),1,10) d, COALESCE(severity,'none') sev, COUNT(*) n "
+            "FROM findings WHERE status != 'dismissed' AND COALESCE(published_at, found_at) >= ? GROUP BY d, sev",
+            (start.isoformat(),),
+        ).fetchall()
+        last_run = conn.execute("SELECT * FROM runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+        n_software = conn.execute("SELECT COUNT(*) FROM software WHERE active=1").fetchone()[0]
+
+    days = []
+    by_day: dict[str, dict] = {}
+    for r in hist_rows:
+        by_day.setdefault(r["d"], {})[r["sev"]] = r["n"]
+    for i in range(30):
+        d = start + timedelta(days=i)
+        sev = by_day.get(d.isoformat(), {})
+        days.append({"date": d, "total": sum(sev.values()), "sev": sev})
+    peak = max([d["total"] for d in days] + [1])
+
+    groups: list[tuple[str, list]] = []
+    for r in rows:
+        label = day_label(r["sort_at"])
+        if not groups or groups[-1][0] != label:
+            groups.append((label, []))
+        groups[-1][1].append(r)
+
+    filters = {"status": status, "software": software, "severity": severity, "source": source, "q": q}
+    return render(request, "findings.html", groups=groups, total=len(rows), software_list=software_list,
+                  sources=sources, counts=counts, week=week, days=days, peak=peak, filters=filters,
+                  last_run=last_run, n_software=n_software, severities=SEVERITIES)
+
+
+@app.post("/findings/{finding_id}/status")
+def set_finding_status(finding_id: int, status: str = Form(...), back: str = Form("/")):
+    if status in STATUSES:
+        with get_conn() as conn:
+            conn.execute("UPDATE findings SET status=? WHERE id=?", (status, finding_id))
+    return RedirectResponse(back if back.startswith("/") else "/", status_code=303)
+
+
+@app.post("/findings/acknowledge-all")
+def acknowledge_all(software: str = Form("")):
+    with get_conn() as conn:
+        if software.isdigit():
+            n = conn.execute("UPDATE findings SET status='acknowledged' WHERE status='new' AND software_id=?",
+                             (int(software),)).rowcount
+        else:
+            n = conn.execute("UPDATE findings SET status='acknowledged' WHERE status='new'").rowcount
+    return redirect("/", f"Acknowledged {n} item{'s' if n != 1 else ''}.", software=software)
+
+
+@app.post("/scan")
+def scan_now(source_id: str = Form(""), back: str = Form("/")):
+    ids = [int(source_id)] if source_id.isdigit() else None
+    started = scanner.start_background_scan("manual", ids)
+    back = back if back.startswith("/") else "/"
+    if started:
+        return redirect(back.split("?")[0], "Scan started. New items will appear when it finishes.")
+    return redirect(back.split("?")[0], "A scan is already running.", "warn")
+
+
+@app.get("/api/status")
+def api_status():
+    with get_conn() as conn:
+        last = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    return JSONResponse({"scanning": scanner.scan_in_progress(), "last_run": dict(last) if last else None})
+
+
+# --------------------------------------------------------------------------- software
+
+
+def _software_rows(conn):
+    return conn.execute(
+        """SELECT s.*,
+                  (SELECT COUNT(*) FROM findings f WHERE f.software_id=s.id AND f.status='new') AS new_count,
+                  (SELECT group_concat(o.name, ', ') FROM software_owners so JOIN owners o ON o.id=so.owner_id
+                   WHERE so.software_id=s.id) AS owner_names
+           FROM software s ORDER BY s.name COLLATE NOCASE"""
+    ).fetchall()
+
+
+@app.get("/software", response_class=HTMLResponse)
+def software_page(request: Request):
+    with get_conn() as conn:
+        rows = _software_rows(conn)
+        owners = conn.execute("SELECT * FROM owners WHERE active=1 ORDER BY name").fetchall()
+    return render(request, "software.html", rows=rows, owners=owners)
+
+
+@app.post("/software")
+def software_create(name: str = Form(...), vendor: str = Form(""), keywords: str = Form(""),
+                    owner_ids: list[int] = Form([])):
+    name = name.strip()
+    if not name:
+        return redirect("/software", "Enter a name for the software.", "error")
+    try:
+        with get_conn() as conn:
+            sid = conn.execute(
+                "INSERT INTO software(name, vendor, keywords, created_at) VALUES (?,?,?,?)",
+                (name, vendor.strip(), clean_keywords(keywords), now_iso()),
+            ).lastrowid
+            conn.executemany("INSERT OR IGNORE INTO software_owners VALUES (?,?)", [(sid, o) for o in owner_ids])
+    except sqlite3.IntegrityError:
+        return redirect("/software", f"{name} is already on the list.", "error")
+    return redirect("/software", f"Added {name}. It will be included in the next scan.")
+
+
+@app.get("/software/{sid}", response_class=HTMLResponse)
+def software_edit(request: Request, sid: int):
+    with get_conn() as conn:
+        sw = conn.execute("SELECT * FROM software WHERE id=?", (sid,)).fetchone()
+        if not sw:
+            return redirect("/software", "That software no longer exists.", "error")
+        owners = conn.execute("SELECT * FROM owners ORDER BY name").fetchall()
+        assigned = {r[0] for r in conn.execute("SELECT owner_id FROM software_owners WHERE software_id=?", (sid,))}
+        recent = conn.execute(
+            """SELECT f.*, src.name AS source_name FROM findings f LEFT JOIN sources src ON src.id=f.source_id
+               WHERE f.software_id=? ORDER BY COALESCE(f.published_at, f.found_at) DESC LIMIT 15""", (sid,)
+        ).fetchall()
+    return render(request, "software_edit.html", sw=sw, owners=owners, assigned=assigned, recent=recent)
+
+
+@app.post("/software/{sid}")
+def software_update(sid: int, name: str = Form(...), vendor: str = Form(""), keywords: str = Form(""),
+                    notes: str = Form(""), active: str = Form(""), owner_ids: list[int] = Form([])):
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE software SET name=?, vendor=?, keywords=?, notes=?, active=? WHERE id=?",
+                (name.strip(), vendor.strip(), clean_keywords(keywords), notes.strip(), 1 if active else 0, sid),
+            )
+            conn.execute("DELETE FROM software_owners WHERE software_id=?", (sid,))
+            conn.executemany("INSERT OR IGNORE INTO software_owners VALUES (?,?)", [(sid, o) for o in owner_ids])
+    except sqlite3.IntegrityError:
+        return redirect(f"/software/{sid}", f"Another entry is already called {name}.", "error")
+    return redirect("/software", f"Saved {name.strip()}.")
+
+
+@app.post("/software/{sid}/delete")
+def software_delete(sid: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT name FROM software WHERE id=?", (sid,)).fetchone()
+        conn.execute("DELETE FROM software WHERE id=?", (sid,))
+    return redirect("/software", f"Removed {row['name']} and its findings." if row else None)
+
+
+# --------------------------------------------------------------------------- owners
+
+
+@app.get("/owners", response_class=HTMLResponse)
+def owners_page(request: Request):
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT o.*, (SELECT group_concat(s.name, ', ') FROM software_owners so JOIN software s
+                            ON s.id=so.software_id WHERE so.owner_id=o.id) AS software_names
+               FROM owners o ORDER BY o.name COLLATE NOCASE"""
+        ).fetchall()
+    return render(request, "owners.html", rows=rows)
+
+
+@app.post("/owners")
+def owner_create(name: str = Form(...), email: str = Form(...)):
+    name, email = name.strip(), email.strip()
+    if not name or "@" not in email:
+        return redirect("/owners", "Enter a name and a valid email address.", "error")
+    try:
+        with get_conn() as conn:
+            conn.execute("INSERT INTO owners(name, email, created_at) VALUES (?,?,?)", (name, email, now_iso()))
+    except sqlite3.IntegrityError:
+        return redirect("/owners", f"{email} is already an owner.", "error")
+    return redirect("/owners", f"Added {name}. Assign software to them below or from the Software page.")
+
+
+@app.get("/owners/{oid}", response_class=HTMLResponse)
+def owner_edit(request: Request, oid: int):
+    with get_conn() as conn:
+        owner = conn.execute("SELECT * FROM owners WHERE id=?", (oid,)).fetchone()
+        if not owner:
+            return redirect("/owners", "That owner no longer exists.", "error")
+        software = conn.execute("SELECT * FROM software ORDER BY name COLLATE NOCASE").fetchall()
+        assigned = {r[0] for r in conn.execute("SELECT software_id FROM software_owners WHERE owner_id=?", (oid,))}
+    return render(request, "owner_edit.html", owner=owner, software=software, assigned=assigned)
+
+
+@app.post("/owners/{oid}")
+def owner_update(oid: int, name: str = Form(...), email: str = Form(...), active: str = Form(""),
+                 software_ids: list[int] = Form([])):
+    if "@" not in email:
+        return redirect(f"/owners/{oid}", "Enter a valid email address.", "error")
+    try:
+        with get_conn() as conn:
+            conn.execute("UPDATE owners SET name=?, email=?, active=? WHERE id=?",
+                         (name.strip(), email.strip(), 1 if active else 0, oid))
+            conn.execute("DELETE FROM software_owners WHERE owner_id=?", (oid,))
+            conn.executemany("INSERT OR IGNORE INTO software_owners VALUES (?,?)", [(s, oid) for s in software_ids])
+    except sqlite3.IntegrityError:
+        return redirect(f"/owners/{oid}", f"{email} belongs to another owner.", "error")
+    return redirect("/owners", f"Saved {name.strip()}.")
+
+
+@app.post("/owners/{oid}/delete")
+def owner_delete(oid: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT name FROM owners WHERE id=?", (oid,)).fetchone()
+        conn.execute("DELETE FROM owners WHERE id=?", (oid,))
+    return redirect("/owners", f"Removed {row['name']}." if row else None)
+
+
+# --------------------------------------------------------------------------- sources
+
+
+@app.get("/sources", response_class=HTMLResponse)
+def sources_page(request: Request):
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT src.*, (SELECT COUNT(*) FROM findings f WHERE f.source_id=src.id) AS finding_count
+               FROM sources src ORDER BY src.name COLLATE NOCASE"""
+        ).fetchall()
+    return render(request, "sources.html", rows=rows)
+
+
+@app.post("/sources")
+def source_create(name: str = Form(...), kind: str = Form("rss"), url: str = Form(...)):
+    name, url = name.strip(), url.strip()
+    if kind not in SCRAPERS or not name or not url.startswith(("http://", "https://")):
+        return redirect("/sources", "Enter a name, a type and a URL starting with http:// or https://.", "error")
+    try:
+        with get_conn() as conn:
+            conn.execute("INSERT INTO sources(name, kind, url, created_at) VALUES (?,?,?,?)",
+                         (name, kind, url, now_iso()))
+    except sqlite3.IntegrityError:
+        return redirect("/sources", f"A source called {name} already exists.", "error")
+    return redirect("/sources", f"Added {name}. Use Check now to test it.")
+
+
+@app.get("/sources/{sid}", response_class=HTMLResponse)
+def source_edit(request: Request, sid: int):
+    with get_conn() as conn:
+        src = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+    if not src:
+        return redirect("/sources", "That source no longer exists.", "error")
+    return render(request, "source_edit.html", src=src)
+
+
+@app.post("/sources/{sid}")
+def source_update(sid: int, name: str = Form(...), kind: str = Form(...), url: str = Form(...),
+                  enabled: str = Form("")):
+    if kind not in SCRAPERS or not url.strip().startswith(("http://", "https://")):
+        return redirect(f"/sources/{sid}", "Choose a type and enter a URL starting with http:// or https://.", "error")
+    try:
+        with get_conn() as conn:
+            conn.execute("UPDATE sources SET name=?, kind=?, url=?, enabled=? WHERE id=?",
+                         (name.strip(), kind, url.strip(), 1 if enabled else 0, sid))
+    except sqlite3.IntegrityError:
+        return redirect(f"/sources/{sid}", f"A source called {name} already exists.", "error")
+    return redirect("/sources", f"Saved {name.strip()}.")
+
+
+@app.post("/sources/{sid}/toggle")
+def source_toggle(sid: int):
+    with get_conn() as conn:
+        conn.execute("UPDATE sources SET enabled = 1 - enabled WHERE id=?", (sid,))
+    return redirect("/sources")
+
+
+@app.post("/sources/{sid}/delete")
+def source_delete(sid: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT name FROM sources WHERE id=?", (sid,)).fetchone()
+        conn.execute("DELETE FROM sources WHERE id=?", (sid,))
+    return redirect("/sources", f"Removed {row['name']}. Its past findings are kept." if row else None)
+
+
+# --------------------------------------------------------------------------- settings & log
+
+
+SETTING_FIELDS = ["scan_interval_minutes", "lookback_days", "nvd_api_key", "smtp_host", "smtp_port",
+                  "smtp_username", "smtp_from"]
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    with get_conn() as conn:
+        s = get_settings(conn)
+    return render(request, "settings.html", s=s, smtp_ok=smtp_configured(s))
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    with get_conn() as conn:
+        for key in SETTING_FIELDS:
+            val = str(form.get(key, "")).strip()
+            if key in ("scan_interval_minutes", "lookback_days", "smtp_port") and not val.isdigit():
+                continue
+            set_setting(conn, key, val)
+        if form.get("smtp_password"):
+            set_setting(conn, "smtp_password", str(form["smtp_password"]))
+        if form.get("clear_password"):
+            set_setting(conn, "smtp_password", "")
+        set_setting(conn, "smtp_starttls", "1" if form.get("smtp_starttls") else "0")
+        set_setting(conn, "notify_enabled", "1" if form.get("notify_enabled") else "0")
+    return redirect("/settings", "Settings saved.")
+
+
+@app.post("/settings/test-email")
+def settings_test_email(to: str = Form(...)):
+    with get_conn() as conn:
+        s = get_settings(conn)
+    if not smtp_configured(s):
+        return redirect("/settings", "Add an SMTP server and From address first.", "error")
+    try:
+        send_email(s, to.strip(), "[ThreatMonitor] Test email",
+                   "This is a test from ThreatMonitor. Owner notifications will arrive like this.")
+    except Exception as exc:  # noqa: BLE001
+        return redirect("/settings", f"Test email failed: {exc}", "error")
+    return redirect("/settings", f"Test email sent to {to.strip()}.")
+
+
+@app.get("/log", response_class=HTMLResponse)
+def log_page(request: Request):
+    with get_conn() as conn:
+        notes = conn.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT 100").fetchall()
+        runs = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 20").fetchall()
+        smtp_ok = smtp_configured(get_settings(conn))
+    return render(request, "log.html", notes=notes, runs=runs, smtp_ok=smtp_ok)

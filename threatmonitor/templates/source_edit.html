@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ src.name }} · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <a class="back" href="/sources">Sources</a>
+  <h1>{{ src.name }}</h1>
+</header>
+
+<div class="split">
+  <form class="form-stack" method="post" action="/sources/{{ src.id }}">
+    <label class="field"><span>Name</span><input name="name" value="{{ src.name }}" required></label>
+    <label class="field">
+      <span>Type</span>
+      <select name="kind">
+        {% for k, label in source_kinds.items() %}<option value="{{ k }}" {% if k == src.kind %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field"><span>URL</span><input type="url" name="url" value="{{ src.url }}" required></label>
+    <label class="check"><input type="checkbox" name="enabled" value="1" {% if src.enabled %}checked{% endif %}><span>Check this source during scans</span></label>
+    <div class="form-actions">
+      <button class="btn btn-primary">Save changes</button>
+      <a class="btn btn-quiet" href="/sources">Cancel</a>
+    </div>
+  </form>
+
+  <aside class="side">
+    <h2>Last check</h2>
+    {% if src.last_run_at %}
+      <p><span class="status status-{{ src.last_status }}">{{ 'Working' if src.last_status == 'ok' else 'Failed' }}</span> {{ src.last_run_at|short_date }}</p>
+      {% if src.last_message %}<p class="quiet">{{ src.last_message }}</p>{% endif %}
+    {% else %}
+      <p class="quiet">Not checked yet.</p>
+    {% endif %}
+    <form class="danger" method="post" action="/sources/{{ src.id }}/delete">
+      <button class="btn btn-danger" data-confirm="Remove {{ src.name }}? Items it already found are kept.">Remove {{ src.name }}</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

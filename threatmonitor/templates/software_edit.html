@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ sw.name }} · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <a class="back" href="/software">Software</a>
+  <h1>{{ sw.name }}</h1>
+</header>
+
+<div class="split">
+  <form class="form-stack" method="post" action="/software/{{ sw.id }}">
+    <label class="field"><span>Name</span><input name="name" value="{{ sw.name }}" required></label>
+    <label class="field"><span>Vendor</span><input name="vendor" value="{{ sw.vendor }}">
+      <small class="hint">CVEs are only kept when they name this vendor, which filters out other products that merely run on this one. Leave blank to keep every CVE that mentions the name.</small></label>
+    <label class="field">
+      <span>Extra search terms <small>comma separated</small></span>
+      <textarea name="keywords" rows="3">{{ sw.keywords }}</textarea>
+      <small class="hint">Matched as whole words, ignoring case. Avoid very short or generic words.</small>
+    </label>
+    <label class="field"><span>Notes</span><textarea name="notes" rows="3">{{ sw.notes }}</textarea></label>
+
+    <fieldset class="field checks">
+      <legend>Owners to notify</legend>
+      {% for o in owners %}
+      <label class="check"><input type="checkbox" name="owner_ids" value="{{ o.id }}" {% if o.id in assigned %}checked{% endif %}>
+        <span>{{ o.name }} <small>{{ o.email }}</small></span></label>
+      {% else %}
+      <p class="quiet">No owners yet. <a href="/owners">Add an owner</a> first.</p>
+      {% endfor %}
+    </fieldset>
+
+    <label class="check"><input type="checkbox" name="active" value="1" {% if sw.active %}checked{% endif %}>
+      <span>Include in scans</span></label>
+
+    <div class="form-actions">
+      <button class="btn btn-primary">Save changes</button>
+      <a class="btn btn-quiet" href="/software">Cancel</a>
+    </div>
+  </form>
+
+  <aside class="side">
+    <h2>Recent items</h2>
+    {% if recent %}
+    <ol class="mini-list">
+      {% for f in recent %}
+      <li class="sev-edge-{{ f.severity or 'none' }}">
+        <a href="{{ f.url }}" target="_blank" rel="noopener">{{ f.title }}</a>
+        <span class="sub">{{ f.source_name or 'Removed source' }}, {{ (f.published_at or f.found_at)|ago }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    <a href="/?status=all&software={{ sw.id }}">All items for {{ sw.name }}</a>
+    {% else %}
+    <p class="quiet">Nothing found yet. Items appear here after the next scan.</p>
+    {% endif %}
+
+    <form class="danger" method="post" action="/software/{{ sw.id }}/delete">
+      <button class="btn btn-danger" data-confirm="Remove {{ sw.name }} and all of its findings?">Remove {{ sw.name }}</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

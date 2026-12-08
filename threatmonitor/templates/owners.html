@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Owners · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <h1>Owners</h1>
+  <p class="quiet">Owners get one email per scan listing new items for the software assigned to them.</p>
+</header>
+
+<form class="add-row" method="post" action="/owners">
+  <h2 class="add-title">Add owner</h2>
+  <label class="field"><span>Name</span><input name="name" required autocomplete="off" placeholder="Priya Shah"></label>
+  <label class="field wide"><span>Email</span><input type="email" name="email" required autocomplete="off" placeholder="priya@example.com"></label>
+  <button class="btn btn-primary">Add</button>
+</form>
+
+{% if rows %}
+<div class="table-wrap">
+<table class="ledger">
+  <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Software</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+    {% for o in rows %}
+    <tr class="{{ '' if o.active else 'is-off' }}">
+      <th scope="row"><a class="row-title" href="/owners/{{ o.id }}">{{ o.name }}</a>{% if not o.active %}<span class="sub">Notifications paused</span>{% endif %}</th>
+      <td>{{ o.email }}</td>
+      <td>{% if o.software_names %}{{ o.software_names }}{% else %}<span class="quiet">None assigned</span>{% endif %}</td>
+      <td class="row-actions"><a class="btn btn-small btn-quiet" href="/owners/{{ o.id }}">Edit</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<section class="empty">
+  <h2>No owners yet</h2>
+  <p>Add the people responsible for each package so they hear about new issues.</p>
+</section>
+{% endif %}
+{% endblock %}

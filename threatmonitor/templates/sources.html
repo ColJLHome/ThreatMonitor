@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Sources · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head">
+  <h1>Sources</h1>
+  <p class="quiet">Where ThreatMonitor looks. News feeds are matched against your software list; the CVE and Hacker News sources are searched for each package.</p>
+</header>
+
+<div class="table-wrap">
+<table class="ledger sources">
+  <thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Last check</th><th scope="col" class="num">Items</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+    {% for s in rows %}
+    <tr class="{{ '' if s.enabled else 'is-off' }}">
+      <th scope="row">
+        <a class="row-title" href="/sources/{{ s.id }}">{{ s.name }}</a>
+        <span class="sub url">{{ s.url }}</span>
+      </th>
+      <td>{{ source_kinds.get(s.kind, s.kind) }}</td>
+      <td class="status-cell">
+        {% if not s.enabled %}<span class="quiet">Turned off</span>
+        {% elif not s.last_run_at %}<span class="quiet">Not checked yet</span>
+        {% else %}
+          <span class="status status-{{ s.last_status }}">{{ 'Working' if s.last_status == 'ok' else 'Failed' }}</span>
+          <span class="sub">{{ s.last_run_at|ago }}{% if s.last_message %}: {{ s.last_message }}{% endif %}</span>
+        {% endif %}
+      </td>
+      <td class="num">{% if s.finding_count %}<a href="/?status=all&source={{ s.id }}">{{ s.finding_count }}</a>{% else %}<span class="quiet">0</span>{% endif %}</td>
+      <td class="row-actions">
+        <form method="post" action="/scan"><input type="hidden" name="source_id" value="{{ s.id }}"><input type="hidden" name="back" value="/sources">
+          <button class="btn btn-small" {% if scanning %}disabled{% endif %}>Check now</button></form>
+        <form method="post" action="/sources/{{ s.id }}/toggle">
+          <button class="btn btn-small btn-quiet">{{ 'Turn off' if s.enabled else 'Turn on' }}</button></form>
+        <a class="btn btn-small btn-quiet" href="/sources/{{ s.id }}">Edit</a>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="quiet">No sources. Add one below.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<form class="add-row" method="post" action="/sources">
+  <h2 class="add-title">Add source</h2>
+  <label class="field"><span>Name</span><input name="name" required placeholder="SecurityWeek" autocomplete="off"></label>
+  <label class="field">
+    <span>Type</span>
+    <select name="kind">
+      {% for k, label in source_kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field wide"><span>URL</span><input type="url" name="url" required placeholder="https://www.securityweek.com/feed/"></label>
+  <button class="btn btn-primary">Add</button>
+</form>
+<p class="quiet note">Most security blogs and vendor advisory pages publish an RSS or Atom feed. Look for a <em>/feed</em> or <em>/rss</em> link on the site.</p>
+{% endblock %}

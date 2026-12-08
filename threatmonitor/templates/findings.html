@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Findings · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="lede">
+  <h1 class="headline">
+    {% if n_software == 0 %}
+      Nothing to watch yet.
+    {% elif week.n == 0 %}
+      No new items about your software this week.
+    {% else %}
+      {{ week.n }} new item{{ 's' if week.n != 1 }} about {{ week.sw }} of your packages this week.
+    {% endif %}
+  </h1>
+
+  <figure class="seismo" aria-label="Findings per day over the last 30 days">
+    <div class="seismo-bars">
+      {% for d in days %}
+      <div class="tick{% if loop.last %} today{% endif %}"
+           title="{{ d.date.strftime('%d %b') }}: {{ d.total }} item{{ 's' if d.total != 1 }}">
+        {% for sev in ['low', 'none', 'medium', 'high', 'critical'] %}
+          {% if d.sev.get(sev) %}
+          <span class="seg sev-{{ sev }}" style="height: {{ (d.sev[sev] / peak * 100)|round(1) }}%"></span>
+          {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <figcaption class="seismo-axis">
+      <span>{{ days[0].date.strftime('%d %b') }}</span>
+      <span class="legend">
+        <i class="sev-critical"></i>Critical <i class="sev-high"></i>High <i class="sev-medium"></i>Medium
+        <i class="sev-low"></i>Low <i class="sev-none"></i>News
+      </span>
+      <span>Today</span>
+    </figcaption>
+  </figure>
+
+  <div class="lede-actions">
+    <form method="post" action="/scan">
+      <input type="hidden" name="back" value="/">
+      <button class="btn btn-primary" {% if scanning %}disabled{% endif %}>Scan now</button>
+    </form>
+    <p class="quiet">
+      {% if last_run %}Last scan finished {{ last_run.finished_at|ago }}, {{ last_run.new_findings }} new.
+      {% else %}No scans have run yet.{% endif %}
+    </p>
+  </div>
+</header>
+
+{% if n_software == 0 %}
+<section class="empty">
+  <h2>Add the software you want to watch</h2>
+  <p>ThreatMonitor checks each source for mentions of the packages on your list, then emails their owners.</p>
+  <a class="btn btn-primary" href="/software">Add software</a>
+</section>
+{% else %}
+
+<form class="filters" method="get" action="/">
+  <fieldset class="seg-control">
+    <legend class="sr-only">Status</legend>
+    {% for value, label in [('new', 'New'), ('acknowledged', 'Acknowledged'), ('dismissed', 'Dismissed'), ('all', 'All')] %}
+    <label>
+      <input type="radio" name="status" value="{{ value }}" {% if filters.status == value %}checked{% endif %} data-autosubmit>
+      <span>{{ label }}{% if counts.get(value) %} <b>{{ counts[value] }}</b>{% endif %}</span>
+    </label>
+    {% endfor %}
+  </fieldset>
+  <label class="field-inline">
+    <span class="sr-only">Software</span>
+    <select name="software" data-autosubmit>
+      <option value="">All software</option>
+      {% for s in software_list %}<option value="{{ s.id }}" {% if filters.software == s.id|string %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field-inline">
+    <span class="sr-only">Severity</span>
+    <select name="severity" data-autosubmit>
+      <option value="">Any severity</option>
+      {% for s in severities %}<option value="{{ s }}" {% if filters.severity == s %}selected{% endif %}>{{ s|capitalize }}</option>{% endfor %}
+      <option value="none" {% if filters.severity == 'none' %}selected{% endif %}>News, no score</option>
+    </select>
+  </label>
+  <label class="field-inline">
+    <span class="sr-only">Source</span>
+    <select name="source" data-autosubmit>
+      <option value="">All sources</option>
+      {% for s in sources %}<option value="{{ s.id }}" {% if filters.source == s.id|string %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field-inline grow">
+    <span class="sr-only">Search</span>
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Search titles or CVE ids">
+  </label>
+  <noscript><button class="btn">Filter</button></noscript>
+</form>
+
+{% if groups %}
+  {% if filters.status == 'new' %}
+  <form class="bulk" method="post" action="/findings/acknowledge-all">
+    <input type="hidden" name="software" value="{{ filters.software }}">
+    <button class="btn btn-quiet" data-confirm="Mark every new item{% if filters.software %} for this software{% endif %} as acknowledged?">Acknowledge all new</button>
+  </form>
+  {% endif %}
+
+  {% for label, items in groups %}
+  <section class="day">
+    <h2 class="day-label">{{ label }}</h2>
+    <ol class="findings">
+      {% for f in items %}
+      <li class="finding sev-edge-{{ f.severity or 'none' }}{% if f.status != 'new' %} is-{{ f.status }}{% endif %}">
+        <div class="finding-main">
+          <a class="finding-title" href="{{ f.url }}" target="_blank" rel="noopener">{{ f.title }}</a>
+          {% if f.summary %}<p class="finding-summary">{{ f.summary }}</p>{% endif %}
+        </div>
+        <dl class="finding-meta">
+          <div><dt>Software</dt><dd><a href="/?status={{ filters.status }}&software={{ f.software_id }}">{{ f.software_name }}</a></dd></div>
+          <div><dt>Source</dt><dd>{{ f.source_name or 'Removed source' }}</dd></div>
+          <div><dt>Severity</dt><dd class="sev-text-{{ f.severity or 'none' }}">
+            {% if f.severity %}{{ f.severity|capitalize }}{% if f.cvss %} {{ '%.1f'|format(f.cvss) }}{% endif %}{% else %}Unscored{% endif %}
+          </dd></div>
+          <div><dt>Published</dt><dd class="num">{{ (f.published_at or f.found_at)|short_date }}</dd></div>
+        </dl>
+        <div class="finding-actions">
+          {% set back = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+          {% if f.status != 'acknowledged' %}
+          <form method="post" action="/findings/{{ f.id }}/status">
+            <input type="hidden" name="status" value="acknowledged"><input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn-small">Acknowledge</button>
+          </form>
+          {% endif %}
+          {% if f.status != 'dismissed' %}
+          <form method="post" action="/findings/{{ f.id }}/status">
+            <input type="hidden" name="status" value="dismissed"><input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn-small btn-quiet">Dismiss</button>
+          </form>
+          {% endif %}
+          {% if f.status != 'new' %}
+          <form method="post" action="/findings/{{ f.id }}/status">
+            <input type="hidden" name="status" value="new"><input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn-small btn-quiet">Mark new</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endfor %}
+  {% if total >= 300 %}<p class="quiet">Showing the latest 300. Narrow the filters to see older items.</p>{% endif %}
+{% else %}
+  <section class="empty">
+    {% if filters.status == 'new' and not (filters.software or filters.severity or filters.source or filters.q) %}
+      <h2>You're up to date</h2>
+      <p>Nothing new since you last looked. The next scheduled scan will add anything that turns up.</p>
+    {% else %}
+      <h2>No items match these filters</h2>
+      <p><a href="/?status=all">Show everything</a> or change the filters above.</p>
+    {% endif %}
+  </section>
+{% endif %}
+{% endif %}
+{% endblock %}
