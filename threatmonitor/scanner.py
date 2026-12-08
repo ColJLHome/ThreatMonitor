@@ -31,6 +31,80 @@ def run_scan(trigger: str = "schedule", source_ids: list[int] | None = None) -> 
         _scan_lock.release()
 
 
+SEARCH_KINDS = {"nvd", "hn_search"}  # these query per search term, so need software to search for
+
+
+def _store_articles(conn, source_id: int, articles: list[dict]) -> int:
+    """Upsert downloaded articles into the cache. Returns how many were not cached before."""
+    ts, new = now_iso(), 0
+    for a in articles:
+        row = conn.execute("SELECT id FROM articles WHERE source_id=? AND url=?", (source_id, a["url"])).fetchone()
+        if row:
+            conn.execute(
+                """UPDATE articles SET title=:title, summary=:summary, content=:content, author=:author,
+                       cve_id=:cve_id, cvss=:cvss, severity=:severity, extra=:extra,
+                       published_at=COALESCE(:published_at, published_at), last_seen_at=:ts WHERE id=:id""",
+                {**a, "ts": ts, "id": row["id"]},
+            )
+            a["id"] = row["id"]
+        else:
+            a["id"] = conn.execute(
+                """INSERT INTO articles(source_id, url, title, summary, content, author, cve_id, cvss, severity,
+                       extra, published_at, fetched_at, last_seen_at)
+                   VALUES (:source_id, :url, :title, :summary, :content, :author, :cve_id, :cvss, :severity,
+                       :extra, :published_at, :ts, :ts)""",
+                {**a, "source_id": source_id, "ts": ts},
+            ).lastrowid
+            new += 1
+    return new
+
+
+def _store_findings(conn, source_id: int, result, targets: list[Target], since: datetime) -> int:
+    """Create findings for matched articles. Returns how many findings are new."""
+    pairs: list[tuple[dict, int, str]] = []
+    if result.rematch:
+        # Match every cached article in the look-back window, so newly added software
+        # is checked against what was already downloaded.
+        rows = conn.execute(
+            "SELECT * FROM articles WHERE source_id=? AND COALESCE(published_at, fetched_at) >= ?",
+            (source_id, since.isoformat()),
+        ).fetchall()
+        for row in rows:
+            text = f"{row['title']} {row['content'] or row['summary']}"
+            for target in targets:
+                term = target.match(text)
+                if term:
+                    pairs.append((dict(row), target.id, term))
+    else:
+        pairs = [(a, tid, term) for a in result.articles for tid, term in a["matches"]]
+
+    new, ts = 0, now_iso()
+    for a, target_id, term in pairs:
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO findings
+               (software_id, source_id, article_id, title, url, summary, cve_id, severity, cvss,
+                matched_term, published_at, found_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (target_id, source_id, a["id"], a["title"], a["url"], a["summary"], a["cve_id"], a["severity"],
+             a["cvss"], term, a["published_at"], ts),
+        )
+        if cur.rowcount:
+            new += 1
+        else:  # already known: link findings created before articles were cached
+            conn.execute("UPDATE findings SET article_id=? WHERE software_id=? AND url=? AND article_id IS NULL",
+                         (a["id"], target_id, a["url"]))
+    return new
+
+
+def _prune(conn, retention_days: int) -> int:
+    if retention_days <= 0:
+        return 0
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+    return conn.execute(
+        "DELETE FROM articles WHERE last_seen_at < ? AND COALESCE(published_at, fetched_at) < ?", (cutoff, cutoff)
+    ).rowcount
+
+
 def _run(trigger: str, source_ids: list[int] | None) -> dict:
     with get_conn() as conn:
         settings = get_settings(conn)
@@ -49,31 +123,26 @@ def _run(trigger: str, source_ids: list[int] | None) -> dict:
 
     for source in sources:
         name = source["name"]
-        if not targets:
-            summary["sources"][name] = "no software to watch"
-            continue
         kind = SCRAPERS.get(source["kind"])
         started = time.monotonic()
         try:
             if not kind:
                 raise ValueError(f"Unknown source type '{source['kind']}'")
-            items = kind[1](source, targets, since, settings)
-            new = 0
+            if not targets and source["kind"] in SEARCH_KINDS:
+                summary["sources"][name] = "skipped: no software to search for"
+                continue
+            result = kind[1](source, targets, since, settings)
             with get_conn() as conn:
-                for item in items:
-                    cur = conn.execute(
-                        """INSERT OR IGNORE INTO findings
-                           (software_id, source_id, title, url, summary, cve_id, severity, cvss,
-                            matched_term, published_at, found_at)
-                           VALUES (:software_id, :source_id, :title, :url, :summary, :cve_id, :severity, :cvss,
-                                   :matched_term, :published_at, :found_at)""",
-                        {**item, "source_id": source["id"], "found_at": now_iso()},
-                    )
-                    new += cur.rowcount
-                msg = f"{len(items)} match{'es' if len(items) != 1 else ''}, {new} new ({time.monotonic() - started:.1f}s)"
+                cached_new = _store_articles(conn, source["id"], result.articles)
+                new = _store_findings(conn, source["id"], result, targets, since)
+                fetched = "not changed since last check" if result.not_modified else (
+                    f"{len(result.articles)} item{'s' if len(result.articles) != 1 else ''} downloaded, "
+                    f"{cached_new} not seen before")
+                msg = f"{fetched}; {new} new finding{'s' if new != 1 else ''} ({time.monotonic() - started:.1f}s)"
                 conn.execute(
-                    "UPDATE sources SET last_run_at=?, last_status='ok', last_message=? WHERE id=?",
-                    (now_iso(), msg, source["id"]),
+                    "UPDATE sources SET last_run_at=?, last_status='ok', last_message=?, etag=?, last_modified=?"
+                    " WHERE id=?",
+                    (now_iso(), msg, result.etag, result.last_modified, source["id"]),
                 )
             summary["new"] += new
             summary["sources"][name] = msg
@@ -86,6 +155,8 @@ def _run(trigger: str, source_ids: list[int] | None) -> dict:
                 )
             summary["sources"][name] = f"error: {exc}"
 
+    with get_conn() as conn:
+        summary["pruned"] = _prune(conn, int(settings.get("cache_retention_days") or 90))
     with get_conn() as conn:
         summary["notifications"] = notify_new_findings(conn)
         conn.execute("UPDATE runs SET finished_at=?, new_findings=? WHERE id=?", (now_iso(), summary["new"], run_id))

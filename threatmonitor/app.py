@@ -1,6 +1,7 @@
 """FastAPI web front end for ThreatMonitor."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
@@ -234,6 +235,93 @@ def api_status():
     return JSONResponse({"scanning": scanner.scan_in_progress(), "last_run": dict(last) if last else None})
 
 
+# --------------------------------------------------------------------------- digest (cached articles)
+
+DIGEST_PERIODS = {"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "all": "Everything cached"}
+DIGEST_PAGE = 100
+
+
+@app.get("/digest", response_class=HTMLResponse)
+def digest_page(request: Request, period: str = "7", source: str = "", match: str = "", q: str = "",
+                page: int = 1):
+    period = period if period in DIGEST_PERIODS else "7"
+    page = max(page, 1)
+    where, params = [], []
+    if period != "all":
+        where.append("COALESCE(a.published_at, a.fetched_at) >= ?")
+        params.append((datetime.now(timezone.utc) - timedelta(days=int(period))).isoformat())
+    if match == "yes":
+        where.append("EXISTS (SELECT 1 FROM findings f WHERE f.article_id = a.id)")
+    elif match == "no":
+        where.append("NOT EXISTS (SELECT 1 FROM findings f WHERE f.article_id = a.id)")
+    if q.strip():
+        where.append("(a.title LIKE ? OR a.content LIKE ? OR a.cve_id LIKE ?)")
+        params += [f"%{q.strip()}%"] * 3
+    base_where, base_params = list(where), list(params)  # every filter but source, for per-source counts
+    if source.isdigit():
+        where.append("a.source_id = ?")
+        params.append(int(source))
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+
+    with get_conn() as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM articles a {clause}", params).fetchone()[0]
+        rows = conn.execute(
+            f"""SELECT a.id, a.source_id, a.url, a.title, a.summary, a.cve_id, a.cvss, a.severity, a.author,
+                       a.published_at, a.fetched_at, src.name AS source_name,
+                       COALESCE(a.published_at, a.fetched_at) AS sort_at,
+                       (SELECT group_concat(DISTINCT s.id || ':' || s.name) FROM findings f
+                        JOIN software s ON s.id = f.software_id WHERE f.article_id = a.id) AS matched
+                FROM articles a JOIN sources src ON src.id = a.source_id
+                {clause} ORDER BY sort_at DESC LIMIT ? OFFSET ?""",
+            params + [DIGEST_PAGE, (page - 1) * DIGEST_PAGE],
+        ).fetchall()
+        base_clause = ("WHERE " + " AND ".join(base_where)) if base_where else ""
+        per_source = conn.execute(
+            f"""SELECT src.id, src.name, COUNT(a.id) AS n FROM sources src
+                LEFT JOIN articles a ON a.source_id = src.id {('AND ' + ' AND '.join(base_where)) if base_where else ''}
+                GROUP BY src.id ORDER BY src.name COLLATE NOCASE""", base_params,
+        ).fetchall()
+        period_total = conn.execute(f"SELECT COUNT(*) FROM articles a {base_clause}", base_params).fetchone()[0]
+        cache_total = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        today = conn.execute("SELECT COUNT(*) FROM articles WHERE fetched_at >= ?",
+                             ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),)).fetchone()[0]
+
+    groups: list[tuple[str, list]] = []
+    for r in rows:
+        item = dict(r)
+        item["matched"] = [tuple(m.split(":", 1)) for m in (r["matched"] or "").split(",") if ":" in m]
+        label = day_label(r["sort_at"])
+        if not groups or groups[-1][0] != label:
+            groups.append((label, []))
+        groups[-1][1].append(item)
+
+    filters = {"period": period, "source": source, "match": match, "q": q}
+    pages = max(1, -(-total // DIGEST_PAGE))
+    return render(request, "digest.html", groups=groups, total=total, per_source=per_source, filters=filters,
+                  periods=DIGEST_PERIODS, period_total=period_total, cache_total=cache_total, today=today,
+                  page=page, pages=pages, page_size=DIGEST_PAGE)
+
+
+@app.get("/digest/{aid}", response_class=HTMLResponse)
+def digest_article(request: Request, aid: int):
+    with get_conn() as conn:
+        a = conn.execute(
+            "SELECT a.*, src.name AS source_name, src.kind AS source_kind FROM articles a "
+            "JOIN sources src ON src.id = a.source_id WHERE a.id=?", (aid,),
+        ).fetchone()
+        if not a:
+            return redirect("/digest", "That article is no longer in the cache.", "error")
+        findings = conn.execute(
+            "SELECT f.id, f.status, f.matched_term, s.id AS software_id, s.name AS software_name FROM findings f "
+            "JOIN software s ON s.id = f.software_id WHERE f.article_id=? ORDER BY s.name", (aid,),
+        ).fetchall()
+    try:
+        extra = json.loads(a["extra"]) if a["extra"] else {}
+    except ValueError:
+        extra = {}
+    return render(request, "digest_article.html", a=a, findings=findings, extra=extra)
+
+
 # --------------------------------------------------------------------------- software
 
 
@@ -381,7 +469,8 @@ def owner_delete(oid: int):
 def sources_page(request: Request):
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT src.*, (SELECT COUNT(*) FROM findings f WHERE f.source_id=src.id) AS finding_count
+            """SELECT src.*, (SELECT COUNT(*) FROM findings f WHERE f.source_id=src.id) AS finding_count,
+                      (SELECT COUNT(*) FROM articles a WHERE a.source_id=src.id) AS cached_count
                FROM sources src ORDER BY src.name COLLATE NOCASE"""
         ).fetchall()
     return render(request, "sources.html", rows=rows)
@@ -417,6 +506,9 @@ def source_update(sid: int, name: str = Form(...), kind: str = Form(...), url: s
         return redirect(f"/sources/{sid}", "Choose a type and enter a URL starting with http:// or https://.", "error")
     try:
         with get_conn() as conn:
+            # A new URL or type invalidates the cached ETag / Last-Modified.
+            conn.execute("UPDATE sources SET etag=NULL, last_modified=NULL WHERE id=? AND (url<>? OR kind<>?)",
+                         (sid, url.strip(), kind))
             conn.execute("UPDATE sources SET name=?, kind=?, url=?, enabled=? WHERE id=?",
                          (name.strip(), kind, url.strip(), 1 if enabled else 0, sid))
     except sqlite3.IntegrityError:
@@ -436,13 +528,13 @@ def source_delete(sid: int):
     with get_conn() as conn:
         row = conn.execute("SELECT name FROM sources WHERE id=?", (sid,)).fetchone()
         conn.execute("DELETE FROM sources WHERE id=?", (sid,))
-    return redirect("/sources", f"Removed {row['name']}. Its past findings are kept." if row else None)
+    return redirect("/sources", f"Removed {row['name']} and its cached articles. Its findings are kept." if row else None)
 
 
 # --------------------------------------------------------------------------- settings & log
 
 
-SETTING_FIELDS = ["scan_interval_minutes", "lookback_days", "nvd_api_key", "smtp_host", "smtp_port",
+SETTING_FIELDS = ["scan_interval_minutes", "lookback_days", "cache_retention_days", "nvd_api_key", "smtp_host", "smtp_port",
                   "smtp_username", "smtp_from"]
 
 
@@ -459,7 +551,7 @@ async def settings_save(request: Request):
     with get_conn() as conn:
         for key in SETTING_FIELDS:
             val = str(form.get(key, "")).strip()
-            if key in ("scan_interval_minutes", "lookback_days", "smtp_port") and not val.isdigit():
+            if key in ("scan_interval_minutes", "lookback_days", "cache_retention_days", "smtp_port")                     and not val.isdigit():
                 continue
             set_setting(conn, key, val)
         if form.get("smtp_password"):

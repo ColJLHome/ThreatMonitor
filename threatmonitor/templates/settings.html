@@ -10,6 +10,9 @@
       <input type="number" min="0" name="scan_interval_minutes" value="{{ s.scan_interval_minutes }}"></label>
     <label class="field"><span>Look back <small>days of history to check each scan</small></span>
       <input type="number" min="1" max="120" name="lookback_days" value="{{ s.lookback_days }}"></label>
+    <label class="field"><span>Keep downloaded articles <small>days, 0 keeps them forever</small></span>
+      <input type="number" min="0" name="cache_retention_days" value="{{ s.cache_retention_days }}">
+      <small class="hint">Articles still listed by their source are kept regardless. Findings are never removed by this.</small></label>
     <label class="field"><span>NVD API key <small>optional, makes CVE lookups about ten times faster</small></span>
       <input name="nvd_api_key" value="{{ s.nvd_api_key }}" autocomplete="off" spellcheck="false">
       <small class="hint">Request a free key at nvd.nist.gov/developers/request-an-api-key. Without one, each search term adds about six seconds to a scan.</small></label>

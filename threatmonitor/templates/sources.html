@@ -1,14 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Sources · ThreatMonitor{% endblock %}
 {% block content %}
-<header class="page-head">
-  <h1>Sources</h1>
-  <p class="quiet">Where ThreatMonitor looks. News feeds are matched against your software list; the CVE and Hacker News sources are searched for each package.</p>
+<header class="page-head head-with-action">
+  <div>
+    <h1>Sources</h1>
+    <p class="quiet">Where ThreatMonitor looks. Everything downloaded is cached and readable in the <a href="/digest">Digest</a>. News feeds are matched against your software list; the CVE and Hacker News sources are searched for each package.</p>
+  </div>
+  <form method="post" action="/scan">
+    <input type="hidden" name="back" value="/sources">
+    <button class="btn btn-primary" {% if scanning %}disabled{% endif %}>Check all now</button>
+  </form>
 </header>
 
 <div class="table-wrap">
 <table class="ledger sources">
-  <thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Last check</th><th scope="col" class="num">Items</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+  <thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Last check</th><th scope="col" class="num">Cached</th><th scope="col" class="num">Findings</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>
     {% for s in rows %}
     <tr class="{{ '' if s.enabled else 'is-off' }}">
@@ -25,6 +31,7 @@
           <span class="sub">{{ s.last_run_at|ago }}{% if s.last_message %}: {{ s.last_message }}{% endif %}</span>
         {% endif %}
       </td>
+      <td class="num cached">{% if s.cached_count %}<a href="/digest?period=all&amp;source={{ s.id }}">{{ s.cached_count }}</a>{% else %}<span class="quiet">0</span>{% endif %}</td>
       <td class="num">{% if s.finding_count %}<a href="/?status=all&source={{ s.id }}">{{ s.finding_count }}</a>{% else %}<span class="quiet">0</span>{% endif %}</td>
       <td class="row-actions">
         <form method="post" action="/scan"><input type="hidden" name="source_id" value="{{ s.id }}"><input type="hidden" name="back" value="/sources">
@@ -35,7 +42,7 @@
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="5" class="quiet">No sources. Add one below.</td></tr>
+    <tr><td colspan="6" class="quiet">No sources. Add one below.</td></tr>
     {% endfor %}
   </tbody>
 </table>

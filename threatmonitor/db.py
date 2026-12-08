@@ -46,6 +46,26 @@ CREATE TABLE IF NOT EXISTS sources (
     created_at   TEXT NOT NULL
 );
 
+-- Everything downloaded from a source, matched or not. Findings point back here.
+CREATE TABLE IF NOT EXISTS articles (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id    INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    url          TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    summary      TEXT NOT NULL DEFAULT '',
+    content      TEXT NOT NULL DEFAULT '',     -- full cleaned text, used for matching
+    author       TEXT,
+    cve_id       TEXT,
+    cvss         REAL,
+    severity     TEXT,
+    extra        TEXT,                         -- JSON of source-specific fields
+    published_at TEXT,
+    fetched_at   TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    UNIQUE (source_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_articles_when ON articles(COALESCE(published_at, fetched_at) DESC);
+
 CREATE TABLE IF NOT EXISTS findings (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     software_id  INTEGER NOT NULL REFERENCES software(id) ON DELETE CASCADE,
@@ -113,6 +133,7 @@ DEFAULT_SETTINGS = {
     "smtp_from": "",
     "smtp_starttls": "1",
     "notify_enabled": "1",
+    "cache_retention_days": "90",
 }
 
 
@@ -141,9 +162,19 @@ def get_conn():
         conn.close()
 
 
+def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        # Migrations for databases created by earlier versions.
+        _add_column(conn, "sources", "etag", "TEXT")
+        _add_column(conn, "sources", "last_modified", "TEXT")
+        _add_column(conn, "findings", "article_id", "INTEGER REFERENCES articles(id) ON DELETE SET NULL")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_article ON findings(article_id)")
         seeded = conn.execute("SELECT value FROM settings WHERE key='sources_seeded'").fetchone()
         if not seeded:
             for name, kind, url in DEFAULT_SOURCES:

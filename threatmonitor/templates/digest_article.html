@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ a.title[:60] }} · ThreatMonitor{% endblock %}
+{% block content %}
+<article class="reader">
+  <header class="reader-head">
+    <a class="back" href="/digest">Digest</a>
+    <p class="wire-source">{{ a.source_name }}{% if a.author %}<span class="quiet">, {{ a.author }}</span>{% endif %}</p>
+    <h1>{{ a.title }}</h1>
+  </header>
+
+  <div class="reader-grid">
+    <div class="reader-text">
+      {% if a.content %}
+        {% for para in a.content.split('\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
+      {% elif a.summary %}
+        <p>{{ a.summary }}</p>
+      {% else %}
+        <p class="quiet">This source only provides a headline. Open the original to read it.</p>
+      {% endif %}
+      <p><a class="btn" href="{{ a.url }}" target="_blank" rel="noopener">Open original</a></p>
+    </div>
+
+    <aside class="reader-meta">
+      <dl class="facts">
+        {% if a.severity %}<div><dt>Severity</dt><dd class="sev-text-{{ a.severity }}">{{ a.severity|capitalize }}{% if a.cvss %} {{ '%.1f'|format(a.cvss) }}{% endif %}</dd></div>{% endif %}
+        {% if a.cve_id %}<div><dt>CVE</dt><dd><a href="https://nvd.nist.gov/vuln/detail/{{ a.cve_id }}" target="_blank" rel="noopener">{{ a.cve_id }}</a></dd></div>{% endif %}
+        <div><dt>Published</dt><dd class="num">{{ a.published_at|short_date if a.published_at else 'Not given' }}</dd></div>
+        <div><dt>First downloaded</dt><dd class="num">{{ a.fetched_at|short_date }}</dd></div>
+        <div><dt>Last seen in source</dt><dd>{{ a.last_seen_at|ago }}</dd></div>
+        {% for k, v in extra.items() %}
+        <div><dt>{{ k }}</dt><dd>
+          {% if v is iterable and v is not string %}
+            <ul class="refs">{% for u in v %}<li><a href="{{ u }}" target="_blank" rel="noopener">{{ u }}</a></li>{% endfor %}</ul>
+          {% elif v is string and v.startswith('http') %}<a href="{{ v }}" target="_blank" rel="noopener">{{ v }}</a>
+          {% else %}{{ v }}{% endif %}
+        </dd></div>
+        {% endfor %}
+      </dl>
+
+      <h2>Your software</h2>
+      {% if findings %}
+      <ul class="mini-list plain">
+        {% for f in findings %}
+        <li><a href="/?status=all&amp;software={{ f.software_id }}">{{ f.software_name }}</a>
+          <span class="sub">Matched “{{ f.matched_term }}”, {{ f.status }}</span></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="quiet">Doesn't mention anything on your watch list.</p>
+      {% endif %}
+    </aside>
+  </div>
+</article>
+{% endblock %}

@@ -52,11 +52,19 @@ def term_pattern(term: str) -> re.Pattern:
     return re.compile(rf"(?<![\w]){escaped}(?![\w])", re.IGNORECASE)
 
 
-def clean_text(raw: str | None, limit: int | None = 600) -> str:
+BLOCK_RE = re.compile(r"</?(?:p|div|br|li|h[1-6]|blockquote|tr)\b[^>]*>", re.IGNORECASE)
+
+
+def clean_text(raw: str | None, limit: int | None = 600, paragraphs: bool = False) -> str:
+    """Strip HTML to plain text. With paragraphs=True, block elements become newlines."""
     if not raw:
         return ""
-    text = html.unescape(TAG_RE.sub(" ", raw))
-    text = WS_RE.sub(" ", text).strip()
+    if paragraphs:
+        text = html.unescape(TAG_RE.sub(" ", BLOCK_RE.sub("\n", raw)))
+        lines = (WS_RE.sub(" ", line).strip() for line in text.split("\n"))
+        text = "\n".join(line for line in lines if line)
+    else:
+        text = WS_RE.sub(" ", html.unescape(TAG_RE.sub(" ", raw))).strip()
     if limit and len(text) > limit:
         text = text[: limit - 1].rsplit(" ", 1)[0] + "…"
     return text

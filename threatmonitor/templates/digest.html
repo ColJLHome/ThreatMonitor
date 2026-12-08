@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Digest · ThreatMonitor{% endblock %}
+{% block content %}
+<header class="page-head digest-head">
+  <h1>Digest</h1>
+  <p class="quiet">
+    {% if cache_total %}
+      Everything downloaded from your sources, whether or not it mentions your software.
+      {{ cache_total }} article{{ 's' if cache_total != 1 }} cached, {{ today }} of them first downloaded in the last 24 hours.
+    {% else %}
+      Everything downloaded from your sources will appear here after the first scan.
+    {% endif %}
+  </p>
+</header>
+
+{% macro qs(over) -%}
+  {%- set f = dict(filters, **over) -%}
+  ?{% for k, v in f.items() if v %}{{ k }}={{ v|urlencode }}{% if not loop.last %}&amp;{% endif %}{% endfor %}
+{%- endmacro %}
+
+<nav class="source-strip" aria-label="Filter by source">
+  <a href="/digest{{ qs({'source': '', 'page': ''}) }}" {% if not filters.source %}aria-current="true"{% endif %}>
+    <span>All sources</span><b class="num">{{ period_total }}</b></a>
+  {% for s in per_source %}
+  <a href="/digest{{ qs({'source': s.id|string, 'page': ''}) }}" {% if filters.source == s.id|string %}aria-current="true"{% endif %}>
+    <span>{{ s.name }}</span><b class="num">{{ s.n }}</b></a>
+  {% endfor %}
+</nav>
+
+<form class="filters" method="get" action="/digest">
+  {% if filters.source %}<input type="hidden" name="source" value="{{ filters.source }}">{% endif %}
+  <fieldset class="seg-control">
+    <legend class="sr-only">Period</legend>
+    {% for value, label in [('1', '24 hours'), ('7', '7 days'), ('30', '30 days'), ('all', 'All')] %}
+    <label>
+      <input type="radio" name="period" value="{{ value }}" {% if filters.period == value %}checked{% endif %} data-autosubmit>
+      <span>{{ label }}</span>
+    </label>
+    {% endfor %}
+  </fieldset>
+  <label class="field-inline">
+    <span class="sr-only">Matches</span>
+    <select name="match" data-autosubmit>
+      <option value="">All articles</option>
+      <option value="yes" {% if filters.match == 'yes' %}selected{% endif %}>Mentions my software</option>
+      <option value="no" {% if filters.match == 'no' %}selected{% endif %}>Doesn't mention my software</option>
+    </select>
+  </label>
+  <label class="field-inline grow">
+    <span class="sr-only">Search</span>
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Search the full text of cached articles">
+  </label>
+  <noscript><button class="btn">Filter</button></noscript>
+</form>
+
+{% if groups %}
+  <p class="result-count quiet">
+    {% if pages > 1 %}Showing {{ (page - 1) * page_size + 1 }} to {{ [page * page_size, total]|min }} of {{ total }}
+    {% else %}{{ total }} article{{ 's' if total != 1 }}{% endif %}
+  </p>
+  {% for label, items in groups %}
+  <section class="day">
+    <h2 class="day-label">{{ label }}</h2>
+    <ol class="wire">
+      {% for a in items %}
+      <li class="wire-item sev-edge-{{ a.severity or 'none' }}{% if a.matched %} is-match{% endif %}">
+        <time class="wire-time num" datetime="{{ a.sort_at }}">{{ a.sort_at[11:16] if a.published_at else '' }}</time>
+        <div class="wire-body">
+          <p class="wire-source">{{ a.source_name }}{% if a.author %}<span class="quiet">, {{ a.author }}</span>{% endif %}</p>
+          <a class="wire-title" href="/digest/{{ a.id }}">{{ a.title }}</a>
+          {% if a.summary %}<p class="wire-summary">{{ a.summary }}</p>{% endif %}
+          <div class="wire-foot">
+            {% if a.severity %}<span class="sev-text-{{ a.severity }}">{{ a.severity|capitalize }}{% if a.cvss %} {{ '%.1f'|format(a.cvss) }}{% endif %}</span>{% endif %}
+            {% for sid, sname in a.matched %}
+              <a class="match-tag" href="/?status=all&amp;software={{ sid }}">Mentions {{ sname }}</a>
+            {% endfor %}
+            <a class="wire-out" href="{{ a.url }}" target="_blank" rel="noopener">Open original</a>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endfor %}
+
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Pages">
+    {% if page > 1 %}<a class="btn btn-small" href="/digest{{ qs({'page': (page - 1)|string}) }}">Newer</a>{% endif %}
+    <span class="quiet num">Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="btn btn-small" href="/digest{{ qs({'page': (page + 1)|string}) }}">Older</a>{% endif %}
+  </nav>
+  {% endif %}
+{% else %}
+  <section class="empty">
+    {% if cache_total == 0 %}
+      <h2>Nothing downloaded yet</h2>
+      <p>Run a scan to fill the cache. Articles from every source are kept for the number of days set in Settings.</p>
+      <form method="post" action="/scan"><input type="hidden" name="back" value="/digest">
+        <button class="btn btn-primary" {% if scanning %}disabled{% endif %}>Check all sources now</button></form>
+    {% else %}
+      <h2>No cached articles match</h2>
+      <p><a href="/digest?period=all">Show everything cached</a> or change the filters above.</p>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}

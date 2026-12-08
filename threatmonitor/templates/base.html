@@ -16,6 +16,7 @@
       <a class="wordmark" href="/">Threat<br>Monitor</a>
       <ul>
         <li><a href="/" {% if nav == 'findings' %}aria-current="page"{% endif %}>Findings</a></li>
+        <li><a href="/digest" {% if nav == 'digest' %}aria-current="page"{% endif %}>Digest</a></li>
         <li><a href="/software" {% if nav == 'software' %}aria-current="page"{% endif %}>Software</a></li>
         <li><a href="/owners" {% if nav.startswith('owner') %}aria-current="page"{% endif %}>Owners</a></li>
         <li><a href="/sources" {% if nav.startswith('source') %}aria-current="page"{% endif %}>Sources</a></li>

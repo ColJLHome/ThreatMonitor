@@ -529,3 +529,87 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--teal); outl
   .pulse { animation: none; }
   * { scroll-behavior: auto !important; }
 }
+
+/* ------------------------------------------------------------------ page head with an action */
+
+.head-with-action { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.5rem; max-width: none; }
+.head-with-action > div { max-width: 46rem; }
+.head-with-action form { flex: none; }
+
+/* ------------------------------------------------------------------ digest */
+
+.source-strip {
+  display: flex; flex-wrap: wrap; gap: 0 1.5rem;
+  margin: 0 0 .25rem;
+}
+.source-strip a {
+  display: flex; align-items: baseline; gap: .4rem;
+  padding: .45rem 0 .5rem;
+  border-bottom: 3px solid transparent;
+  color: var(--ink-2); text-decoration: none;
+}
+.source-strip a:hover { color: var(--ink); }
+.source-strip a[aria-current="true"] { color: var(--ink); font-weight: 650; border-bottom-color: var(--sev-high); }
+.source-strip b { font-weight: 750; font-variation-settings: "wdth" 70; font-size: var(--t-md); color: var(--ink); }
+
+.result-count { font-size: var(--t-sm); margin: -0.5rem 0 1rem; }
+
+.wire { list-style: none; margin: 0; padding: 0; }
+.wire-item {
+  display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: 0 1rem;
+  padding: .85rem 1rem .85rem .75rem;
+  border-bottom: 1px solid var(--rule-soft);
+  border-left: 4px solid transparent;
+}
+/* only scored items carry the severity edge; plain news stays quiet */
+.wire-item.sev-edge-none { border-left-color: transparent !important; }
+.wire-item.is-match { background: var(--sheet); }
+.wire-time { color: var(--ink-3); font-size: var(--t-sm); padding-top: .15rem; }
+.wire-body { min-width: 0; }
+.wire-source { margin: 0 0 .1rem; font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
+.wire-title { color: var(--ink); font-weight: 600; text-decoration: none; line-height: 1.3; overflow-wrap: anywhere; }
+.wire-title:hover { color: var(--teal); text-decoration: underline; }
+.wire-summary {
+  margin: .25rem 0 0; color: var(--ink-2); font-size: var(--t-sm); max-width: 72ch;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.wire-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .9rem; margin-top: .4rem; font-size: var(--t-sm); }
+.wire-out { color: var(--ink-3); }
+.match-tag {
+  padding: .05rem .5rem; border-radius: 2px;
+  background: var(--teal); color: var(--teal-ink); text-decoration: none; font-weight: 600;
+}
+.match-tag:hover { background: #0A434B; color: #fff; }
+
+.pager { display: flex; align-items: center; gap: 1rem; margin-top: 1.5rem; }
+
+/* ------------------------------------------------------------------ cached article reader */
+
+.reader-head { max-width: 50rem; margin-bottom: 2rem; }
+.reader-head h1 { font-size: var(--t-xl); line-height: 1.08; margin-top: .25rem; text-wrap: balance; overflow-wrap: anywhere; }
+.reader-grid { display: grid; grid-template-columns: minmax(0, 40rem) minmax(0, 20rem); gap: 3rem; align-items: start; }
+.reader-text { font-size: 1.0625rem; line-height: 1.65; }
+.reader-text p { margin: 0 0 1em; max-width: 68ch; overflow-wrap: anywhere; }
+.reader-meta { border-top: 2px solid var(--ink); padding-top: .75rem; }
+.reader-meta h2 { font-size: var(--t-md); font-variation-settings: "wdth" 80; margin: 1.75rem 0 .6rem; }
+.facts { margin: 0; font-size: var(--t-sm); }
+.facts div { padding: .45rem 0; border-bottom: 1px solid var(--rule-soft); }
+.facts dt { color: var(--ink-3); }
+.facts dd { margin: .1rem 0 0; overflow-wrap: anywhere; }
+.refs { list-style: none; margin: 0; padding: 0; }
+.refs li + li { margin-top: .25rem; }
+.mini-list.plain li { border-left: 0; padding-left: 0; background: none; }
+
+@media (max-width: 960px) {
+  .reader-grid { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+}
+@media (max-width: 720px) {
+  .head-with-action { flex-direction: column; align-items: stretch; }
+  .head-with-action .btn { width: 100%; }
+  .source-strip { flex-wrap: nowrap; overflow-x: auto; gap: 0 1.1rem; scrollbar-width: none; }
+  .source-strip a { white-space: nowrap; }
+  .wire-item { grid-template-columns: minmax(0, 1fr); padding-left: .6rem; }
+  .wire-time { display: none; }
+  .ledger.sources .num.cached:not(:empty)::before { content: "Cached "; }
+  .ledger.sources .num:not(.cached):not(:empty)::before { content: "Findings "; }
+}

@@ -1,6 +1,6 @@
 # ThreatMonitor
 
-ThreatMonitor watches security news sites and CVE feeds for mentions of the software you run. Each scan checks the sources, stores matches in SQLite, and emails each owner one digest covering the software they own.
+ThreatMonitor watches security news sites and CVE feeds for mentions of the software you run. Each scan downloads every source into a local SQLite cache, matches the cache against your watch list, and emails each owner one digest covering the software they own.
 
 ## Run it
 
@@ -25,12 +25,17 @@ The UI has no login. It listens on `127.0.0.1` by default. Put it behind a rever
 
 ## Pages
 
+- **Digest**: everything downloaded from every source, matched or not. Filter by source, period or whether it mentions your software, search the full cached text, and open the cached copy of any article.
 - **Findings**: new items grouped by day, with a 30-day chart of activity by severity. Acknowledge, dismiss or filter items here.
 - **Software**: the watch list. Matching uses the name plus any extra search terms, as whole words, ignoring case. When a **vendor** is set, a CVE is kept only if it names that vendor, comes from that vendor's CNA, or lists the vendor in its CPE data. This stops results like "Windows" pulling in every third-party product that runs on Windows.
 - **Owners**: people to notify, and which software each one owns.
-- **Sources**: add, edit, turn off or check each source on its own.
+- **Sources**: add, edit or turn off sources. Check one now, or use **Check all now**.
 - **Emails sent**: every digest. Until SMTP is set up, digests are recorded here instead of being sent.
-- **Settings**: scan interval, how many days back to look, NVD API key, SMTP.
+- **Settings**: scan interval, how many days back to look, how long to keep cached articles, NVD API key, SMTP.
+
+## Caching
+
+Every article a source returns is stored in the `articles` table, and findings link back to it. Feed sources (RSS and CISA KEV) are matched from the cache, so software you add later is checked against articles already downloaded without fetching again. Feeds are requested with `If-None-Match` / `If-Modified-Since`, so an unchanged feed costs one cheap request. Hacker News search results are cached only when the title looks security related. Articles older than the retention period (default 90 days) are pruned unless the source still lists them.
 
 ## Source types
 
