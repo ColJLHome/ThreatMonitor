@@ -25,30 +25,85 @@ The UI has no login. It listens on `127.0.0.1` by default. Put it behind a rever
 
 ## Pages
 
-- **Digest**: everything downloaded from every source, matched or not. Filter by source, period or whether it mentions your software, search the full cached text, and open the cached copy of any article.
-- **Findings**: new items grouped by day, with a 30-day chart of activity by severity. Acknowledge, dismiss or filter items here.
+- **Digest**: everything downloaded from every source, matched or not. Filter by source, period or whether it mentions your software, search the full cached text, and open the cached copy of any article. Click the **Score** column heading to sort by CVSS score.
+- **Findings**: new items grouped by day, with a 30-day chart of activity by severity. Filter by status, software, severity, source, text or CVSS score range (**Score at least** / **Score below**). The chart and **Acknowledge matching new items** follow the active filters.
 - **Software**: the watch list. Matching uses the name plus any extra search terms, as whole words, ignoring case. When a **vendor** is set, a CVE is kept only if it names that vendor, comes from that vendor's CNA, or lists the vendor in its CPE data. This stops results like "Windows" pulling in every third-party product that runs on Windows.
 - **Owners**: people to notify, and which software each one owns.
 - **Sources**: add, edit or turn off sources. Check one now, or use **Check all now**.
 - **Emails sent**: every digest. Until SMTP is set up, digests are recorded here instead of being sent.
-- **Settings**: scan interval, how many days back to look, how long to keep cached articles, NVD API key, SMTP.
+- **Settings**: scan interval, how many days back to look, how long to keep cached articles, NVD API key, NVD vendor search, SMTP.
 
 ## Caching
 
 Every article a source returns is stored in the `articles` table, and findings link back to it. Feed sources (RSS and CISA KEV) are matched from the cache, so software you add later is checked against articles already downloaded without fetching again. Feeds are requested with `If-None-Match` / `If-Modified-Since`, so an unchanged feed costs one cheap request. Hacker News search results are cached only when the title looks security related. Articles older than the retention period (default 90 days) are pruned unless the source still lists them.
 
-## Source types
+## Sources
 
-| Type | What it does | Built-in sources |
+A source is somewhere ThreatMonitor looks for news or vulnerabilities. Manage them on the **Sources** page.
+
+### Source types
+
+| Type | What it does | Needs a key? |
 | --- | --- | --- |
-| RSS / Atom feed | Matches every recent article against the watch list | The Hacker News, BleepingComputer, Krebs on Security |
-| NVD CVE API | Runs a keyword search per search term. Records the CVSS score and severity | NVD (the official CVE list) |
-| CISA KEV catalog | Matches actively exploited CVEs by vendor and product. Marked critical | CISA Known Exploited Vulnerabilities |
-| Hacker News search | Searches news.ycombinator.com stories by term. Keeps only titles with a security signal | Hacker News (Y Combinator) |
+| RSS / Atom feed | Downloads the feed and matches every recent article against the watch list | No |
+| NVD CVE API | Runs a keyword search per search term (and per vendor, if vendor search is on). Records the CVSS score and severity | Optional, recommended |
+| CISA KEV catalog | Matches actively exploited CVEs by vendor and product. Marked critical | No |
+| Hacker News search | Searches news.ycombinator.com stories through the Algolia API. Keeps only titles with a security signal | No |
 
-Any other site that publishes an RSS or Atom feed can be added as a source from the UI.
+### Adding a source
 
-**NVD rate limits:** without an API key, NVD allows 5 requests every 30 seconds, so each search term adds about 6 seconds to a scan. A free key from <https://nvd.nist.gov/developers/request-an-api-key> cuts that to under a second.
+1. Open **Sources** and go to the **Add source** form at the bottom of the page.
+2. Enter a **Name**. This is what appears in the Digest and on findings.
+3. Choose the **Type**. For a news site, choose **RSS / Atom feed**.
+4. Paste the **URL**. For a feed, this is the feed address, not the site's home page. Look for an RSS link on the site, or try adding `/feed/` or `/rss` to its address.
+5. Click **Add**, then **Check now** on the new row to test it. **Last check** shows *Working* with the number of items downloaded, or *Failed* with the error.
+
+To change a source, click its name. From there you can rename it, change its URL, turn it off or remove it. Turning a source off keeps its cached articles and findings. Removing it deletes its cached articles, but its findings are kept.
+
+### Example: the current configuration
+
+These are the sources this installation runs with:
+
+| Name | Type | URL | Status |
+| --- | --- | --- | --- |
+| BleepingComputer | RSS / Atom feed | `https://www.bleepingcomputer.com/feed/` | On |
+| Krebs on Security | RSS / Atom feed | `https://krebsonsecurity.com/feed/` | On |
+| HackerNews | RSS / Atom feed | `https://news.ycombinator.com/rss` | On |
+| NVD CVE database | NVD CVE API | `https://services.nvd.nist.gov/rest/json/cves/2.0` | On |
+| CISA Known Exploited Vulnerabilities | CISA KEV catalog | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | On |
+| The Hacker News | RSS / Atom feed | `https://feeds.feedburner.com/TheHackersNews` | Off |
+| Hacker News (Y Combinator) | Hacker News search | `https://hn.algolia.com/api/v1/search_by_date` | Off |
+
+For example, to add the Hacker News front page the way it is set up here:
+
+| Field | Value |
+| --- | --- |
+| Name | `HackerNews` |
+| Type | RSS / Atom feed |
+| URL | `https://news.ycombinator.com/rss` |
+
+### Hacker News
+
+Hacker News does not need an API key or an account. There are two ways to use it:
+
+- **Front page feed** (RSS / Atom feed, `https://news.ycombinator.com/rss`), as used above. This lists the current front page stories, about 30 at a time. Every story is matched against the watch list. Stories are not filtered for security topics, so avoid short or common words as search terms.
+- **Hacker News search** (built-in, `https://hn.algolia.com/api/v1/search_by_date`). This searches all recent stories for each search term, not just the front page, and keeps only titles that look security related. Each search term adds one request to every scan.
+
+### NVD API key
+
+The NVD source works without a key, but NVD then allows only 5 requests every 30 seconds, so each search term adds about 6 seconds to a scan. With a key the limit is 50 requests every 30 seconds, and each term takes under a second.
+
+1. Request a free key at <https://nvd.nist.gov/developers/request-an-api-key>. You give an organisation name, an email address and the organisation type.
+2. NVD emails you a link. Open it within 7 days to activate and see the key.
+3. Paste the key into **Settings > NVD API key**, or into the same field on the NVD source's page, and save. Both fields hold the same key.
+
+No key is set in the current configuration.
+
+**Vendor search** (**Settings > Also search NVD by vendor name**, on by default) also searches NVD for each software entry's vendor. This catches CVEs that name the vendor's product line rather than your exact product, but every CVE from that vendor is then reported against each of its products you watch. For large vendors such as Microsoft, that can be hundreds of findings a week. If an NVD request times out, it is retried a few times, and if the source still fails, it is checked again after a minute, up to 3 times.
+
+### Adding a new source type
+
+To add a source type that is not an RSS feed, write `scrape_<kind>(source, targets, since, settings)` in `scrapers.py` that returns a `FetchResult`, then register it in `SCRAPERS`. It then appears in the Type menu in the UI.
 
 ## Layout
 
@@ -63,5 +118,3 @@ threatmonitor/
   templates/    Jinja pages
   static/       style.css, app.js (optional enhancements only)
 ```
-
-To add a source type, write `scrape_<kind>(source, targets, since, settings)` in `scrapers.py` that returns finding dicts, then register it in `SCRAPERS`. It then appears in the Type menu in the UI.
