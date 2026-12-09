@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import scanner, scrapers
+from . import SYSTEM_CERTS, scanner, scrapers
 from .db import get_conn, get_settings, init_db, now_iso, set_setting
 from .notifier import send_email, smtp_configured
 from .scrapers import SCRAPERS
@@ -585,7 +585,7 @@ DEFAULT_TEST_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerP
 def settings_page(request: Request):
     with get_conn() as conn:
         s = get_settings(conn)
-    return render(request, "settings.html", s=s, smtp_ok=smtp_configured(s))
+    return render(request, "settings.html", s=s, smtp_ok=smtp_configured(s), system_certs=SYSTEM_CERTS)
 
 
 @app.post("/settings")
@@ -633,6 +633,11 @@ def settings_test_connection(url: str = Form(DEFAULT_TEST_URL)):
         if s.get("proxy_password"):  # never echo the proxy password, plain or URL-encoded
             for secret in {s["proxy_password"], quote(s["proxy_password"], safe="")}:
                 message = message.replace(secret, "****")
+        if "CERTIFICATE_VERIFY_FAILED" in message:
+            message = ("the proxy is inspecting HTTPS traffic and its certificate isn't trusted. "
+                       + ("Ask IT to install your organisation's root certificate in the Windows certificate store, or "
+                          if SYSTEM_CERTS else "Run pip install -r requirements.txt and restart ThreatMonitor, or ")
+                       + "set CA certificate file below. Details: " + message)
         return redirect("/settings", f"Connection test failed: {message[:400]}", "error")
     return redirect("/settings", f"Connection test: {result}")
 

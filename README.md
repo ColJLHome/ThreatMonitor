@@ -39,7 +39,9 @@ If every source fails with connection errors, scans probably need to go through 
 
 1. Set **Connect to sources** to **Through the proxy below**, enter the **Proxy address** (for example `http://proxy.example.com:8080`), and add a username and password if the proxy asks for a login. Save.
 2. Under **Test the connection**, click **Test connection**. It fetches the URL with the saved settings and shows the HTTP status or the error.
-3. If the test fails with `certificate verify failed`, the proxy is inspecting HTTPS traffic. Export your organisation's root CA certificate as a Base-64 (PEM) file, enter its full path in **CA certificate file**, save and test again.
+3. If the test fails with `certificate verify failed`, the proxy is inspecting HTTPS traffic and re-signing it with your organisation's own root certificate. ThreatMonitor checks certificates against the operating system's certificate store (the one Windows browsers use, via the `truststore` package), so this normally works as long as IT has installed that root certificate on the machine. If it still fails, export the root certificate as a Base-64 (PEM) file, enter its full path in **CA certificate file**, save and test again.
+
+After updating from an older version, run `.venv\Scripts\pip install -r requirements.txt` again to get `truststore`. Without it, Python's built-in certificate list is used and the Settings page says so. Set the environment variable `THREATMONITOR_SYSTEM_CERTS=0` to use Python's built-in list even when `truststore` is installed.
 
 **Use system proxy settings** (the default) reads the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` environment variables, or the Windows proxy settings if those are not set. **Directly** ignores both. Hosts listed in **Don't use the proxy for** are reached directly, along with their subdomains. Automatic configuration scripts (PAC files) and proxies that only accept Windows sign-in (NTLM or Kerberos) are not supported. The proxy is used only for downloading sources. Email still goes straight to the SMTP server.
 

@@ -55,7 +55,7 @@
       <input name="proxy_no_proxy" value="{{ s.proxy_no_proxy }}" placeholder="intranet.example.com, example.local" spellcheck="false"></label>
     <label class="field"><span>CA certificate file <small>optional, for proxies that inspect HTTPS traffic</small></span>
       <input name="proxy_ca_bundle" value="{{ s.proxy_ca_bundle }}" placeholder="C:\certs\corporate-root-ca.pem" spellcheck="false">
-      <small class="hint">If scans fail with "certificate verify failed", your proxy decrypts HTTPS traffic. Export your organisation's root certificate as a Base-64 (PEM) file and enter its full path here. This applies in every mode.</small></label>
+      <small class="hint">{% if system_certs %}Certificates are checked against the Windows certificate store, the same one your browser uses, so a proxy that inspects HTTPS normally works without this. Only needed if scans still fail with "certificate verify failed": export your organisation's root certificate as a Base-64 (PEM) file and enter its full path here.{% else %}Certificates are checked against Python's built-in list, not the Windows certificate store, because the truststore package is not installed. Run pip install -r requirements.txt and restart ThreatMonitor, or export your organisation's root certificate as a Base-64 (PEM) file and enter its full path here.{% endif %}</small></label>
   </fieldset>
 
   <div class="form-actions"><button class="btn btn-primary">Save settings</button></div>
