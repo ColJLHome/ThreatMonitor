@@ -31,7 +31,17 @@ The UI has no login. It listens on `127.0.0.1` by default. Put it behind a rever
 - **Owners**: people to notify, and which software each one owns.
 - **Sources**: add, edit or turn off sources. Check one now, or use **Check all now**.
 - **Emails sent**: every digest. Until SMTP is set up, digests are recorded here instead of being sent.
-- **Settings**: scan interval, how many days back to look, how long to keep cached articles, NVD API key, NVD vendor search, SMTP.
+- **Settings**: scan interval, how many days back to look, how long to keep cached articles, NVD API key, NVD vendor search, SMTP, network proxy.
+
+## Running behind a proxy
+
+If every source fails with connection errors, scans probably need to go through your network's proxy. In **Settings > Network proxy**:
+
+1. Set **Connect to sources** to **Through the proxy below**, enter the **Proxy address** (for example `http://proxy.example.com:8080`), and add a username and password if the proxy asks for a login. Save.
+2. Under **Test the connection**, click **Test connection**. It fetches the URL with the saved settings and shows the HTTP status or the error.
+3. If the test fails with `certificate verify failed`, the proxy is inspecting HTTPS traffic. Export your organisation's root CA certificate as a Base-64 (PEM) file, enter its full path in **CA certificate file**, save and test again.
+
+**Use system proxy settings** (the default) reads the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` environment variables, or the Windows proxy settings if those are not set. **Directly** ignores both. Hosts listed in **Don't use the proxy for** are reached directly, along with their subdomains. Automatic configuration scripts (PAC files) and proxies that only accept Windows sign-in (NTLM or Kerberos) are not supported. The proxy is used only for downloading sources. Email still goes straight to the SMTP server.
 
 ## Caching
 

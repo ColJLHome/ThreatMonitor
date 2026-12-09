@@ -135,6 +135,12 @@ DEFAULT_SETTINGS = {
     "smtp_starttls": "1",
     "notify_enabled": "1",
     "cache_retention_days": "90",
+    "proxy_mode": "system",          # system | manual | none
+    "proxy_url": "",
+    "proxy_username": "",
+    "proxy_password": "",
+    "proxy_no_proxy": "",
+    "proxy_ca_bundle": "",
 }
 
 

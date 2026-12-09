@@ -8,14 +8,14 @@ import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import scanner
+from . import scanner, scrapers
 from .db import get_conn, get_settings, init_db, now_iso, set_setting
 from .notifier import send_email, smtp_configured
 from .scrapers import SCRAPERS
@@ -576,7 +576,9 @@ def source_delete(sid: int):
 
 
 SETTING_FIELDS = ["scan_interval_minutes", "lookback_days", "cache_retention_days", "nvd_api_key", "smtp_host", "smtp_port",
-                  "smtp_username", "smtp_from"]
+                  "smtp_username", "smtp_from", "proxy_url", "proxy_username", "proxy_no_proxy", "proxy_ca_bundle"]
+PROXY_MODES = ("system", "manual", "none")
+DEFAULT_TEST_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1"
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -602,7 +604,37 @@ async def settings_save(request: Request):
         set_setting(conn, "smtp_starttls", "1" if form.get("smtp_starttls") else "0")
         set_setting(conn, "notify_enabled", "1" if form.get("notify_enabled") else "0")
         set_setting(conn, "nvd_vendor_search", "1" if form.get("nvd_vendor_search") else "0")
+        mode = str(form.get("proxy_mode", "system"))
+        set_setting(conn, "proxy_mode", mode if mode in PROXY_MODES else "system")
+        if form.get("proxy_password"):
+            set_setting(conn, "proxy_password", str(form["proxy_password"]))
+        if form.get("clear_proxy_password"):
+            set_setting(conn, "proxy_password", "")
+        s = get_settings(conn)
+    if s["proxy_mode"] == "manual" and not s.get("proxy_url"):
+        return redirect("/settings", "Settings saved, but no proxy address is set, so scans will connect directly.", "error")
+    ca = s.get("proxy_ca_bundle", "")
+    if ca and not os.path.isfile(ca):
+        return redirect("/settings", f"Settings saved, but the CA certificate file {ca} was not found.", "error")
     return redirect("/settings", "Settings saved.")
+
+
+@app.post("/settings/test-connection")
+def settings_test_connection(url: str = Form(DEFAULT_TEST_URL)):
+    url = url.strip() or DEFAULT_TEST_URL
+    if not url.lower().startswith(("http://", "https://")):
+        return redirect("/settings", "Enter a URL starting with http:// or https://.", "error")
+    with get_conn() as conn:
+        s = get_settings(conn)
+    try:
+        result = scrapers.test_connection(s, url)
+    except Exception as exc:  # noqa: BLE001
+        message = str(exc)
+        if s.get("proxy_password"):  # never echo the proxy password, plain or URL-encoded
+            for secret in {s["proxy_password"], quote(s["proxy_password"], safe="")}:
+                message = message.replace(secret, "****")
+        return redirect("/settings", f"Connection test failed: {message[:400]}", "error")
+    return redirect("/settings", f"Connection test: {result}")
 
 
 @app.post("/settings/test-email")

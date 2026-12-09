@@ -34,7 +34,37 @@
     <label class="field"><span>From address</span><input type="email" name="smtp_from" value="{{ s.smtp_from }}" placeholder="threatmonitor@example.com"></label>
   </fieldset>
 
+  <fieldset class="group">
+    <legend>Network proxy</legend>
+    <label class="field"><span>Connect to sources</span>
+      <select name="proxy_mode">
+        <option value="system" {% if s.proxy_mode not in ('manual', 'none') %}selected{% endif %}>Use system proxy settings</option>
+        <option value="manual" {% if s.proxy_mode == 'manual' %}selected{% endif %}>Through the proxy below</option>
+        <option value="none" {% if s.proxy_mode == 'none' %}selected{% endif %}>Directly, never use a proxy</option>
+      </select>
+      <small class="hint">System settings means the HTTP_PROXY, HTTPS_PROXY and NO_PROXY environment variables, or the Windows proxy settings if those are not set. Automatic configuration scripts (PAC files) are not supported, so enter the proxy below instead.</small></label>
+    <label class="field"><span>Proxy address <small>host and port, used only with "Through the proxy below"</small></span>
+      <input name="proxy_url" value="{{ s.proxy_url }}" placeholder="http://proxy.example.com:8080" autocomplete="off" spellcheck="false"></label>
+    <label class="field"><span>Username <small>optional, for proxies that ask for a login</small></span>
+      <input name="proxy_username" value="{{ s.proxy_username }}" autocomplete="off" spellcheck="false">
+      <small class="hint">For a Windows domain account, try DOMAIN\username. Proxies that only accept Windows sign-in (NTLM or Kerberos) are not supported.</small></label>
+    <label class="field"><span>Password <small>{{ 'saved, leave blank to keep it' if s.proxy_password else 'not set' }}</small></span>
+      <input type="password" name="proxy_password" autocomplete="new-password"></label>
+    {% if s.proxy_password %}<label class="check"><input type="checkbox" name="clear_proxy_password" value="1"><span>Clear saved proxy password</span></label>{% endif %}
+    <label class="field"><span>Don't use the proxy for <small>comma-separated host names; a domain also covers its subdomains</small></span>
+      <input name="proxy_no_proxy" value="{{ s.proxy_no_proxy }}" placeholder="intranet.example.com, example.local" spellcheck="false"></label>
+    <label class="field"><span>CA certificate file <small>optional, for proxies that inspect HTTPS traffic</small></span>
+      <input name="proxy_ca_bundle" value="{{ s.proxy_ca_bundle }}" placeholder="C:\certs\corporate-root-ca.pem" spellcheck="false">
+      <small class="hint">If scans fail with "certificate verify failed", your proxy decrypts HTTPS traffic. Export your organisation's root certificate as a Base-64 (PEM) file and enter its full path here. This applies in every mode.</small></label>
+  </fieldset>
+
   <div class="form-actions"><button class="btn btn-primary">Save settings</button></div>
+</form>
+
+<form class="add-row test-mail" method="post" action="/settings/test-connection">
+  <h2 class="add-title">Test the connection</h2>
+  <label class="field wide"><span>URL <small>uses the saved network settings</small></span><input type="url" name="url" value="https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1"></label>
+  <button class="btn">Test connection</button>
 </form>
 
 <form class="add-row test-mail" method="post" action="/settings/test-email">

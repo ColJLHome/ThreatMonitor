@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import feedparser
 import requests
@@ -27,7 +28,81 @@ USER_AGENT = "ThreatMonitor/1.0 (security advisory watcher)"
 TIMEOUT = 30
 MAX_CONTENT = 20000
 
-session = requests.Session()
+
+
+class ProxySession(requests.Session):
+    """A session whose proxy comes from Settings rather than only from the environment.
+
+    proxy_mode is "system" (HTTP_PROXY / HTTPS_PROXY / NO_PROXY variables, or the Windows proxy
+    settings), "manual" (proxy_url, with hosts in no_proxy going direct) or "none" (always direct).
+    """
+
+    proxy_mode = "system"
+    proxy_url: str | None = None
+    no_proxy: list[str] = []
+
+    def request(self, method, url, **kwargs):
+        if self.proxy_mode == "manual" and self.proxy_url and "proxies" not in kwargs:
+            if not _bypass(url, self.no_proxy):
+                kwargs["proxies"] = {"http": self.proxy_url, "https": self.proxy_url}
+        return super().request(method, url, **kwargs)
+
+
+def _bypass(url: str, no_proxy: list[str]) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    for entry in no_proxy:
+        entry = entry.lstrip("*").lstrip(".")
+        if entry == "" or host == entry or host.endswith("." + entry):
+            return True
+    return False
+
+
+def proxy_url_from_settings(settings: dict) -> str | None:
+    """The manual proxy URL with credentials added, or None if none is set."""
+    raw = (settings.get("proxy_url") or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = "http://" + raw
+    parts = urlsplit(raw)
+    user = (settings.get("proxy_username") or "").strip()
+    if user and parts.hostname and "@" not in parts.netloc:
+        auth = quote(user, safe="")
+        if settings.get("proxy_password"):
+            auth += ":" + quote(settings["proxy_password"], safe="")
+        parts = parts._replace(netloc=f"{auth}@{parts.netloc}")
+    return urlunsplit(parts)
+
+
+def configure_network(settings: dict) -> None:
+    """Apply the proxy and certificate settings to the shared session. Called before each scan."""
+    mode = settings.get("proxy_mode") or "system"
+    session.proxy_mode = mode
+    session.proxy_url = proxy_url_from_settings(settings) if mode == "manual" else None
+    session.no_proxy = [h.strip().lower() for h in re.split(r"[,\s;]+", settings.get("proxy_no_proxy") or "")
+                        if h.strip()]
+    # "system" reads proxy environment variables and the Windows proxy settings; the other modes must not.
+    session.trust_env = mode == "system"
+    session.proxies = {}
+    ca = (settings.get("proxy_ca_bundle") or "").strip()
+    session.verify = ca or True
+
+
+def test_connection(settings: dict, url: str) -> str:
+    """Fetch url with the current network settings and describe the result. Raises on failure."""
+    configure_network(settings)
+    started = time.monotonic()
+    with session.get(url, timeout=TIMEOUT, stream=True) as resp:
+        took = time.monotonic() - started
+        route = "direct"
+        if session.proxy_mode == "manual" and session.proxy_url and not _bypass(url, session.no_proxy):
+            route = "through the proxy"
+        elif session.proxy_mode == "system":
+            route = "using the system proxy settings"
+        return f"HTTP {resp.status_code} {resp.reason} from {urlsplit(url).hostname} in {took:.1f}s, {route}."
+
+
+session = ProxySession()
 session.headers.update({"User-Agent": USER_AGENT, "Accept": "*/*"})
 
 

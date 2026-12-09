@@ -11,7 +11,7 @@ import requests
 from .db import get_conn, get_settings, now_iso
 from .matching import Target
 from .notifier import notify_new_findings
-from .scrapers import SCRAPERS
+from .scrapers import SCRAPERS, configure_network
 
 log = logging.getLogger(__name__)
 
@@ -148,6 +148,7 @@ def _run(trigger: str, source_ids: list[int] | None) -> dict:
             params = list(source_ids)
         sources = conn.execute(query, params).fetchall()
 
+    configure_network(settings)
     lookback = int(settings.get("lookback_days") or 7)
     since = datetime.now(timezone.utc) - timedelta(days=lookback)
     summary = {"sources": {}, "new": 0, "timed_out": []}
