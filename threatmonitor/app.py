@@ -125,9 +125,18 @@ def clean_keywords(raw: str) -> str:
 # --------------------------------------------------------------------------- findings
 
 
-@app.get("/", response_class=HTMLResponse)
-def findings_page(request: Request, status: str = "new", software: str = "", severity: str = "",
-                  source: str = "", q: str = ""):
+def _parse_score(raw: str) -> float | None:
+    """A CVSS threshold from the query string, or None if blank or not a score between 0 and 10."""
+    try:
+        score = round(float(raw), 1)
+    except (TypeError, ValueError):
+        return None
+    return score if 0 < score <= 10 else None
+
+
+def _finding_filters(status: str, software: str, severity: str, source: str, q: str,
+                     score: float | None, below: float | None = None) -> tuple[list[str], list]:
+    """SQL conditions (on alias f) for the Findings page filters; shared by the list and bulk actions."""
     where, params = [], []
     if status in STATUSES:
         where.append("f.status = ?")
@@ -146,6 +155,22 @@ def findings_page(request: Request, status: str = "new", software: str = "", sev
     if q.strip():
         where.append("(f.title LIKE ? OR f.summary LIKE ? OR f.cve_id LIKE ?)")
         params += [f"%{q.strip()}%"] * 3
+    if score is not None:
+        where.append("f.cvss >= ?")
+        params.append(score)
+    if below is not None:
+        where.append("f.cvss < ?")
+        params.append(below)
+    return where, params
+
+
+@app.get("/", response_class=HTMLResponse)
+def findings_page(request: Request, status: str = "new", software: str = "", severity: str = "",
+                  source: str = "", q: str = "", min_score: str = "", max_score: str = ""):
+    score, below = _parse_score(min_score), _parse_score(max_score)
+    min_score = "" if score is None else f"{score:g}"
+    max_score = "" if below is None else f"{below:g}"
+    where, params = _finding_filters(status, software, severity, source, q, score, below)
     clause = ("WHERE " + " AND ".join(where)) if where else ""
 
     with get_conn() as conn:
@@ -168,10 +193,12 @@ def findings_page(request: Request, status: str = "new", software: str = "", sev
             "WHERE status='new' AND COALESCE(published_at, found_at) >= ?", (week_ago,),
         ).fetchone()
         start = (datetime.now(timezone.utc) - timedelta(days=29)).date()
+        # The chart follows the same filters as the list below it, over the last 30 days.
+        hist_where = where + ["COALESCE(f.published_at, f.found_at) >= ?"]
         hist_rows = conn.execute(
-            "SELECT substr(COALESCE(published_at, found_at),1,10) d, COALESCE(severity,'none') sev, COUNT(*) n "
-            "FROM findings WHERE status != 'dismissed' AND COALESCE(published_at, found_at) >= ? GROUP BY d, sev",
-            (start.isoformat(),),
+            "SELECT substr(COALESCE(f.published_at, f.found_at),1,10) d, COALESCE(f.severity,'none') sev, "
+            f"COUNT(*) n FROM findings f WHERE {' AND '.join(hist_where)} GROUP BY d, sev",
+            params + [start.isoformat()],
         ).fetchall()
         last_run = conn.execute("SELECT * FROM runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
         n_software = conn.execute("SELECT COUNT(*) FROM software WHERE active=1").fetchone()[0]
@@ -193,7 +220,8 @@ def findings_page(request: Request, status: str = "new", software: str = "", sev
             groups.append((label, []))
         groups[-1][1].append(r)
 
-    filters = {"status": status, "software": software, "severity": severity, "source": source, "q": q}
+    filters = {"status": status, "software": software, "severity": severity, "source": source, "q": q,
+               "min_score": min_score, "max_score": max_score}
     return render(request, "findings.html", groups=groups, total=len(rows), software_list=software_list,
                   sources=sources, counts=counts, week=week, days=days, peak=peak, filters=filters,
                   last_run=last_run, n_software=n_software, severities=SEVERITIES)
@@ -208,14 +236,16 @@ def set_finding_status(finding_id: int, status: str = Form(...), back: str = For
 
 
 @app.post("/findings/acknowledge-all")
-def acknowledge_all(software: str = Form("")):
+def acknowledge_all(software: str = Form(""), severity: str = Form(""), source: str = Form(""),
+                    q: str = Form(""), min_score: str = Form(""), max_score: str = Form("")):
+    """Acknowledge every new finding that matches the Findings page filters currently applied."""
+    where, params = _finding_filters("new", software, severity, source, q, _parse_score(min_score),
+                                     _parse_score(max_score))
     with get_conn() as conn:
-        if software.isdigit():
-            n = conn.execute("UPDATE findings SET status='acknowledged' WHERE status='new' AND software_id=?",
-                             (int(software),)).rowcount
-        else:
-            n = conn.execute("UPDATE findings SET status='acknowledged' WHERE status='new'").rowcount
-    return redirect("/", f"Acknowledged {n} item{'s' if n != 1 else ''}.", software=software)
+        n = conn.execute(f"UPDATE findings AS f SET status='acknowledged' WHERE {' AND '.join(where)}",
+                         params).rowcount
+    return redirect("/", f"Acknowledged {n} item{'s' if n != 1 else ''}.", software=software, severity=severity,
+                    source=source, q=q, min_score=min_score, max_score=max_score)
 
 
 @app.post("/scan")
@@ -239,12 +269,19 @@ def api_status():
 
 DIGEST_PERIODS = {"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "all": "Everything cached"}
 DIGEST_PAGE = 100
+# Unscored articles (most news) always sort after scored ones; ties fall back to newest first.
+DIGEST_SORTS = {
+    "newest": "sort_at DESC",
+    "score": "a.cvss IS NULL, a.cvss DESC, sort_at DESC",
+    "score_asc": "a.cvss IS NULL, a.cvss ASC, sort_at DESC",
+}
 
 
 @app.get("/digest", response_class=HTMLResponse)
 def digest_page(request: Request, period: str = "7", source: str = "", match: str = "", q: str = "",
-                page: int = 1):
+                page: int = 1, sort: str = "newest"):
     period = period if period in DIGEST_PERIODS else "7"
+    sort = sort if sort in DIGEST_SORTS else "newest"
     page = max(page, 1)
     where, params = [], []
     if period != "all":
@@ -272,7 +309,7 @@ def digest_page(request: Request, period: str = "7", source: str = "", match: st
                        (SELECT group_concat(DISTINCT s.id || ':' || s.name) FROM findings f
                         JOIN software s ON s.id = f.software_id WHERE f.article_id = a.id) AS matched
                 FROM articles a JOIN sources src ON src.id = a.source_id
-                {clause} ORDER BY sort_at DESC LIMIT ? OFFSET ?""",
+                {clause} ORDER BY {DIGEST_SORTS[sort]} LIMIT ? OFFSET ?""",
             params + [DIGEST_PAGE, (page - 1) * DIGEST_PAGE],
         ).fetchall()
         base_clause = ("WHERE " + " AND ".join(base_where)) if base_where else ""
@@ -290,16 +327,17 @@ def digest_page(request: Request, period: str = "7", source: str = "", match: st
     for r in rows:
         item = dict(r)
         item["matched"] = [tuple(m.split(":", 1)) for m in (r["matched"] or "").split(",") if ":" in m]
-        label = day_label(r["sort_at"])
+        label = day_label(r["sort_at"]) if sort == "newest" else ""  # day headings only make sense by date
         if not groups or groups[-1][0] != label:
             groups.append((label, []))
         groups[-1][1].append(item)
 
-    filters = {"period": period, "source": source, "match": match, "q": q}
+    # "newest" is the default, so it is left out of links (qs() drops empty values)
+    filters = {"period": period, "source": source, "match": match, "q": q, "sort": "" if sort == "newest" else sort}
     pages = max(1, -(-total // DIGEST_PAGE))
     return render(request, "digest.html", groups=groups, total=total, per_source=per_source, filters=filters,
                   periods=DIGEST_PERIODS, period_total=period_total, cache_total=cache_total, today=today,
-                  page=page, pages=pages, page_size=DIGEST_PAGE)
+                  page=page, pages=pages, page_size=DIGEST_PAGE, sort=sort)
 
 
 @app.get("/digest/{aid}", response_class=HTMLResponse)
@@ -563,6 +601,7 @@ async def settings_save(request: Request):
             set_setting(conn, "smtp_password", "")
         set_setting(conn, "smtp_starttls", "1" if form.get("smtp_starttls") else "0")
         set_setting(conn, "notify_enabled", "1" if form.get("notify_enabled") else "0")
+        set_setting(conn, "nvd_vendor_search", "1" if form.get("nvd_vendor_search") else "0")
     return redirect("/settings", "Settings saved.")
 
 

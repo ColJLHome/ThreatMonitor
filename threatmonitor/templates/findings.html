@@ -12,7 +12,7 @@
     {% endif %}
   </h1>
 
-  <figure class="seismo" aria-label="Findings per day over the last 30 days">
+  <figure class="seismo" aria-label="Findings per day over the last 30 days, using the filters below">
     <div class="seismo-bars">
       {% for d in days %}
       <div class="tick{% if loop.last %} today{% endif %}"
@@ -33,6 +33,11 @@
       </span>
       <span>Today</span>
     </figcaption>
+    <p class="seismo-note quiet">
+      {%- set statuses = {'new': 'New', 'acknowledged': 'Acknowledged', 'dismissed': 'Dismissed', 'all': 'All'} -%}
+      {{ statuses.get(filters.status, 'All') }} items
+      {%- if filters.software or filters.severity or filters.source or filters.q or filters.min_score or filters.max_score %} matching the filters below{% endif %}, last 30 days.
+    </p>
   </figure>
 
   <div class="lede-actions">
@@ -80,6 +85,17 @@
       <option value="none" {% if filters.severity == 'none' %}selected{% endif %}>News, no score</option>
     </select>
   </label>
+  <label class="field-inline score-filter">
+    <span>Score at least</span>
+    <input type="number" name="min_score" value="{{ filters.min_score }}" min="0.1" max="10" step="0.1"
+           inputmode="decimal" placeholder="Any" list="score-presets" data-autosubmit>
+    <datalist id="score-presets"><option value="4"><option value="7"><option value="9"></datalist>
+  </label>
+  <label class="field-inline score-filter">
+    <span>Score below</span>
+    <input type="number" name="max_score" value="{{ filters.max_score }}" min="0.1" max="10" step="0.1"
+           inputmode="decimal" placeholder="Any" list="score-presets" data-autosubmit>
+  </label>
   <label class="field-inline">
     <span class="sr-only">Source</span>
     <select name="source" data-autosubmit>
@@ -97,8 +113,9 @@
 {% if groups %}
   {% if filters.status == 'new' %}
   <form class="bulk" method="post" action="/findings/acknowledge-all">
-    <input type="hidden" name="software" value="{{ filters.software }}">
-    <button class="btn btn-quiet" data-confirm="Mark every new item{% if filters.software %} for this software{% endif %} as acknowledged?">Acknowledge all new</button>
+    {% set narrowed = filters.software or filters.severity or filters.source or filters.q or filters.min_score or filters.max_score %}
+    {% for key in ['software', 'severity', 'source', 'q', 'min_score', 'max_score'] %}<input type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endfor %}
+    <button class="btn btn-quiet" data-confirm="{% if narrowed %}Mark the new items matching these filters as acknowledged? That is every match, not just the ones shown.{% else %}Mark every new item as acknowledged?{% endif %}">{% if narrowed %}Acknowledge matching new items{% else %}Acknowledge all new{% endif %}</button>
   </form>
   {% endif %}
 
@@ -149,7 +166,7 @@
   {% if total >= 300 %}<p class="quiet">Showing the latest 300. Narrow the filters to see older items.</p>{% endif %}
 {% else %}
   <section class="empty">
-    {% if filters.status == 'new' and not (filters.software or filters.severity or filters.source or filters.q) %}
+    {% if filters.status == 'new' and not (filters.software or filters.severity or filters.source or filters.q or filters.min_score or filters.max_score) %}
       <h2>You're up to date</h2>
       <p>Nothing new since you last looked. The next scheduled scan will add anything that turns up.</p>
     {% else %}

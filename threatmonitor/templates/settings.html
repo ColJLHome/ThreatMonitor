@@ -16,6 +16,8 @@
     <label class="field"><span>NVD API key <small>optional, makes CVE lookups about ten times faster</small></span>
       <input name="nvd_api_key" value="{{ s.nvd_api_key }}" autocomplete="off" spellcheck="false">
       <small class="hint">Request a free key at nvd.nist.gov/developers/request-an-api-key. Without one, each search term adds about six seconds to a scan.</small></label>
+    <label class="check"><input type="checkbox" name="nvd_vendor_search" value="1" {% if s.nvd_vendor_search != '0' %}checked{% endif %}><span>Also search NVD by vendor name
+      <small>Catches CVEs that name the vendor's product line rather than your exact product. Every CVE from that vendor is then reported against each of its products you watch, so large vendors such as Microsoft can add a lot of findings.</small></span></label>
   </fieldset>
 
   <fieldset class="group">

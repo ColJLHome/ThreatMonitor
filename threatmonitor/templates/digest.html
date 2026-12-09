@@ -29,6 +29,7 @@
 
 <form class="filters" method="get" action="/digest">
   {% if filters.source %}<input type="hidden" name="source" value="{{ filters.source }}">{% endif %}
+  {% if filters.sort %}<input type="hidden" name="sort" value="{{ filters.sort }}">{% endif %}
   <fieldset class="seg-control">
     <legend class="sr-only">Period</legend>
     {% for value, label in [('1', '24 hours'), ('7', '7 days'), ('30', '30 days'), ('all', 'All')] %}
@@ -57,25 +58,39 @@
   <p class="result-count quiet">
     {% if pages > 1 %}Showing {{ (page - 1) * page_size + 1 }} to {{ [page * page_size, total]|min }} of {{ total }}
     {% else %}{{ total }} article{{ 's' if total != 1 }}{% endif %}
+    {%- if sort != 'newest' %}, sorted by score, {{ 'highest' if sort == 'score' else 'lowest' }} first. Unscored articles are listed last.{% endif %}
   </p>
+  {# Column headings: Time returns to newest first; Score sorts highest first, then toggles. #}
+  <div class="wire-head" role="presentation">
+    <a class="wire-time" href="/digest{{ qs({'sort': '', 'page': ''}) }}" {% if sort == 'newest' %}aria-current="true"{% endif %}
+       title="Sort by date, newest first">Time{% if sort == 'newest' %} <span aria-hidden="true">&darr;</span>{% endif %}</a>
+    <span>Article</span>
+    <a class="wire-score" href="/digest{{ qs({'sort': 'score_asc' if sort == 'score' else 'score', 'page': ''}) }}"
+       {% if sort != 'newest' %}aria-current="true"{% endif %}
+       title="{{ 'Sort by score, lowest first' if sort == 'score' else 'Sort by score, highest first' }}">Score{% if sort == 'score' %} <span aria-hidden="true">&darr;</span>{% elif sort == 'score_asc' %} <span aria-hidden="true">&uarr;</span>{% endif %}</a>
+  </div>
   {% for label, items in groups %}
   <section class="day">
-    <h2 class="day-label">{{ label }}</h2>
+    {% if label %}<h2 class="day-label">{{ label }}</h2>{% endif %}
     <ol class="wire">
       {% for a in items %}
       <li class="wire-item sev-edge-{{ a.severity or 'none' }}{% if a.matched %} is-match{% endif %}">
-        <time class="wire-time num" datetime="{{ a.sort_at }}">{{ a.sort_at[11:16] if a.published_at else '' }}</time>
+        <time class="wire-time num" datetime="{{ a.sort_at }}">{% if sort == 'newest' %}{{ a.sort_at[11:16] if a.published_at else '' }}{% else %}{{ a.sort_at|short_date }}{% endif %}</time>
         <div class="wire-body">
           <p class="wire-source">{{ a.source_name }}{% if a.author %}<span class="quiet">, {{ a.author }}</span>{% endif %}</p>
           <a class="wire-title" href="/digest/{{ a.id }}">{{ a.title }}</a>
           {% if a.summary %}<p class="wire-summary">{{ a.summary }}</p>{% endif %}
           <div class="wire-foot">
-            {% if a.severity %}<span class="sev-text-{{ a.severity }}">{{ a.severity|capitalize }}{% if a.cvss %} {{ '%.1f'|format(a.cvss) }}{% endif %}</span>{% endif %}
             {% for sid, sname in a.matched %}
               <a class="match-tag" href="/?status=all&amp;software={{ sid }}">Mentions {{ sname }}</a>
             {% endfor %}
             <a class="wire-out" href="{{ a.url }}" target="_blank" rel="noopener">Open original</a>
           </div>
+        </div>
+        <div class="wire-score">
+          {% if a.cvss is not none %}<b class="num sev-text-{{ a.severity or 'none' }}">{{ '%.1f'|format(a.cvss) }}</b>{% endif %}
+          {% if a.severity %}<span class="sev-text-{{ a.severity }}">{{ a.severity|capitalize }}</span>
+          {% elif a.cvss is none %}<span class="quiet" aria-label="No score">&ndash;</span>{% endif %}
         </div>
       </li>
       {% endfor %}

@@ -126,6 +126,7 @@ DEFAULT_SETTINGS = {
     "scan_interval_minutes": "60",
     "lookback_days": "7",
     "nvd_api_key": "",
+    "nvd_vendor_search": "1",
     "smtp_host": "",
     "smtp_port": "587",
     "smtp_username": "",

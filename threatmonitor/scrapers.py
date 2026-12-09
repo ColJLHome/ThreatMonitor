@@ -166,45 +166,91 @@ def scrape_nvd(source, targets: list[Target], since: datetime, settings: dict) -
     start = max(since, end - timedelta(days=119))  # API caps ranges at 120 days
     fmt = "%Y-%m-%dT%H:%M:%S.000"
 
+    # One NVD search per distinct term. Product names are searched as typed; with vendor search on,
+    # the vendor name is searched too, because CVE descriptions often name the vendor's product line
+    # ("TeamViewer Remote") rather than the exact product being watched ("TeamViewer Host").
+    vendor_search = settings.get("nvd_vendor_search", "1") == "1"
+    queries: dict[str, tuple[str, list[Target]]] = {}
+    for target in targets:
+        terms = list(target.terms)
+        vendor = target.vendor.strip()
+        if vendor_search and vendor and vendor.lower() not in {t.lower() for t in terms}:
+            terms.append(vendor)
+        for term in terms:
+            queries.setdefault(term.lower(), (term, []))[1].append(target)
+
     by_url: dict[str, dict] = {}
     first = True
-    for target in targets:
-        for term in target.terms:
+    for term, term_targets in queries.values():
+        start_index, total = 0, None
+        while total is None or start_index < total:
             if not first:
                 time.sleep(delay)
             first = False
             params = {"keywordSearch": term, "pubStartDate": start.strftime(fmt),
-                      "pubEndDate": end.strftime(fmt), "resultsPerPage": 200}
-            resp = session.get(source["url"], params=params, headers=headers, timeout=TIMEOUT)
+                      "pubEndDate": end.strftime(fmt), "resultsPerPage": NVD_PAGE_SIZE, "startIndex": start_index}
+            resp = _nvd_get(source["url"], params, headers, delay)
             if resp.status_code == 403:
                 raise RuntimeError("NVD rate limit hit (HTTP 403). Add an NVD API key in Settings.")
             resp.raise_for_status()
-            for item in resp.json().get("vulnerabilities", []):
-                cve = item.get("cve", {})
-                cve_id = cve.get("id")
-                if not cve_id or cve.get("vulnStatus") == "Rejected":
-                    continue
-                url = f"https://nvd.nist.gov/vuln/detail/{cve_id}"
-                desc = next((d["value"] for d in cve.get("descriptions", []) if d.get("lang") == "en"), "")
-                if url not in by_url:
-                    score, sev, vector = _nvd_metrics(cve)
-                    cwes = sorted({d["value"] for w in cve.get("weaknesses", []) for d in w.get("description", [])
-                                   if d.get("value", "").startswith("CWE-")})
-                    refs = [r["url"] for r in cve.get("references", [])[:8] if r.get("url")]
-                    extra = {"Status": cve.get("vulnStatus"), "Reported by": cve.get("sourceIdentifier"),
-                             "CVSS vector": vector, "Weaknesses": ", ".join(cwes) or None,
-                             "References": refs or None}
-                    by_url[url] = article(
-                        url=url, title=f"{cve_id}: {clean_text(desc, 160)}", summary=clean_text(desc),
-                        content=clean_text(desc, None), published=_parse_dt(cve.get("published")),
-                        cve_id=cve_id, cvss=score, severity=sev,
-                        extra={k: v for k, v in extra.items() if v},
-                    )
-                if _vendor_matches(target, cve, desc):
-                    art = by_url[url]
-                    if target.id not in {t for t, _ in art["matches"]}:
-                        art["matches"].append((target.id, target.match(desc) or term))
+            data = resp.json()
+            items = data.get("vulnerabilities", [])
+            total = min(int(data.get("totalResults") or 0), NVD_MAX_RESULTS)
+            start_index += len(items)
+            if not items:
+                break
+            for item in items:
+                _add_nvd_item(item, term, term_targets, by_url)
     return FetchResult(list(by_url.values()))
+
+
+NVD_PAGE_SIZE = 500     # results per request; NVD allows up to 2000
+NVD_MAX_RESULTS = 2000  # safety cap per search term
+NVD_ATTEMPTS = 3        # NVD often times out or returns 5xx briefly; retry before failing the source
+NVD_TIMEOUT = 60
+
+
+def _nvd_get(url: str, params: dict, headers: dict, delay: float) -> requests.Response:
+    for attempt in range(1, NVD_ATTEMPTS + 1):
+        try:
+            resp = session.get(url, params=params, headers=headers, timeout=NVD_TIMEOUT)
+            if resp.status_code < 500 or attempt == NVD_ATTEMPTS:
+                return resp
+            log.warning("NVD returned HTTP %s for %r, retrying", resp.status_code, params.get("keywordSearch"))
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            if attempt == NVD_ATTEMPTS:
+                raise
+            log.warning("NVD request for %r failed (%s), retrying", params.get("keywordSearch"), exc)
+        time.sleep(delay * attempt * 2)
+    raise AssertionError("unreachable")
+
+
+def _add_nvd_item(item: dict, term: str, term_targets: list[Target], by_url: dict[str, dict]) -> None:
+    cve = item.get("cve", {})
+    cve_id = cve.get("id")
+    if not cve_id or cve.get("vulnStatus") == "Rejected":
+        return
+    url = f"https://nvd.nist.gov/vuln/detail/{cve_id}"
+    desc = next((d["value"] for d in cve.get("descriptions", []) if d.get("lang") == "en"), "")
+    if url not in by_url:
+        score, sev, vector = _nvd_metrics(cve)
+        cwes = sorted({d["value"] for w in cve.get("weaknesses", []) for d in w.get("description", [])
+                       if d.get("value", "").startswith("CWE-")})
+        refs = [r["url"] for r in cve.get("references", [])[:8] if r.get("url")]
+        extra = {"Status": cve.get("vulnStatus"), "Reported by": cve.get("sourceIdentifier"),
+                 "CVSS vector": vector, "Weaknesses": ", ".join(cwes) or None,
+                 "References": refs or None}
+        by_url[url] = article(
+            url=url, title=f"{cve_id}: {clean_text(desc, 160)}", summary=clean_text(desc),
+            content=clean_text(desc, None), published=_parse_dt(cve.get("published")),
+            cve_id=cve_id, cvss=score, severity=sev,
+            extra={k: v for k, v in extra.items() if v},
+        )
+    art = by_url[url]
+    for target in term_targets:
+        if target.id in {t for t, _ in art["matches"]} or not _vendor_matches(target, cve, desc):
+            continue
+        art["matches"].append((target.id, target.match(desc) or term))
 
 
 # --------------------------------------------------------------------------- CISA KEV

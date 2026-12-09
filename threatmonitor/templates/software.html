@@ -59,7 +59,12 @@
       </td>
       <td>{% if s.owner_names %}{{ s.owner_names }}{% else %}<span class="warn-text">No owner, nobody is notified</span>{% endif %}</td>
       <td class="num">{% if s.new_count %}<a href="/?software={{ s.id }}">{{ s.new_count }}</a>{% else %}<span class="quiet">0</span>{% endif %}</td>
-      <td class="row-actions"><a class="btn btn-small btn-quiet" href="/software/{{ s.id }}">Edit</a></td>
+      <td class="row-actions">
+        <a class="btn btn-small btn-quiet" href="/software/{{ s.id }}">Edit</a>
+        <form method="post" action="/software/{{ s.id }}/delete">
+          <button class="btn btn-small btn-danger" data-confirm="Remove {{ s.name }} and all of its findings?"
+                  aria-label="Remove {{ s.name }}">Remove</button></form>
+      </td>
     </tr>
     {% endfor %}
   </tbody>

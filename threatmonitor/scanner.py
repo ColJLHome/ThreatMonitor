@@ -6,6 +6,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+import requests
+
 from .db import get_conn, get_settings, now_iso
 from .matching import Target
 from .notifier import notify_new_findings
@@ -26,9 +28,38 @@ def run_scan(trigger: str = "schedule", source_ids: list[int] | None = None) -> 
         log.info("Scan already in progress; skipping")
         return None
     try:
-        return _run(trigger, source_ids)
+        summary = _run(trigger, source_ids)
     finally:
         _scan_lock.release()
+    if summary["timed_out"] and trigger != "retry":
+        _schedule_retry(summary["timed_out"], attempt=1)
+    return summary
+
+
+RETRY_KINDS = {"nvd"}   # sources re-checked on their own when they time out
+RETRY_DELAY = 60        # seconds
+MAX_RETRIES = 3
+
+
+def _schedule_retry(source_ids: list[int], attempt: int) -> None:
+    """Re-check sources that timed out, after RETRY_DELAY seconds, up to MAX_RETRIES times."""
+    with get_conn() as conn:
+        conn.executemany(
+            "UPDATE sources SET last_message = last_message || ? WHERE id=?",
+            [(f" Retrying in a minute (attempt {attempt} of {MAX_RETRIES}).", sid) for sid in source_ids],
+        )
+
+    def fire():
+        summary = run_scan("retry", source_ids)
+        if summary is None:  # another scan is running; wait for it and try again
+            _schedule_retry(source_ids, attempt)
+        elif summary["timed_out"] and attempt < MAX_RETRIES:
+            _schedule_retry(summary["timed_out"], attempt + 1)
+
+    log.info("Retrying source(s) %s in %ss (attempt %s of %s)", source_ids, RETRY_DELAY, attempt, MAX_RETRIES)
+    timer = threading.Timer(RETRY_DELAY, fire)
+    timer.daemon = True
+    timer.start()
 
 
 SEARCH_KINDS = {"nvd", "hn_search"}  # these query per search term, so need software to search for
@@ -119,7 +150,7 @@ def _run(trigger: str, source_ids: list[int] | None) -> dict:
 
     lookback = int(settings.get("lookback_days") or 7)
     since = datetime.now(timezone.utc) - timedelta(days=lookback)
-    summary = {"sources": {}, "new": 0}
+    summary = {"sources": {}, "new": 0, "timed_out": []}
 
     for source in sources:
         name = source["name"]
@@ -154,6 +185,8 @@ def _run(trigger: str, source_ids: list[int] | None) -> dict:
                     (now_iso(), str(exc)[:500], source["id"]),
                 )
             summary["sources"][name] = f"error: {exc}"
+            if source["kind"] in RETRY_KINDS and isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+                summary["timed_out"].append(source["id"])
 
     with get_conn() as conn:
         summary["pruned"] = _prune(conn, int(settings.get("cache_retention_days") or 90))
@@ -187,7 +220,7 @@ class Scheduler(threading.Thread):
             try:
                 with get_conn() as conn:
                     interval = int(get_settings(conn).get("scan_interval_minutes") or 60)
-                    last = conn.execute("SELECT started_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+                    last = conn.execute("SELECT started_at FROM runs WHERE trigger != 'retry' ORDER BY id DESC LIMIT 1").fetchone()
                 due = True
                 if interval <= 0:
                     due = False
