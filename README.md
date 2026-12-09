@@ -83,26 +83,31 @@ These are the sources this installation runs with:
 | --- | --- | --- | --- |
 | BleepingComputer | RSS / Atom feed | `https://www.bleepingcomputer.com/feed/` | On |
 | Krebs on Security | RSS / Atom feed | `https://krebsonsecurity.com/feed/` | On |
-| HackerNews | RSS / Atom feed | `https://news.ycombinator.com/rss` | On |
 | NVD CVE database | NVD CVE API | `https://services.nvd.nist.gov/rest/json/cves/2.0` | On |
 | CISA Known Exploited Vulnerabilities | CISA KEV catalog | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | On |
-| The Hacker News | RSS / Atom feed | `https://feeds.feedburner.com/TheHackersNews` | Off |
-| Hacker News (Y Combinator) | Hacker News search | `https://hn.algolia.com/api/v1/search_by_date` | Off |
+| The Hacker News | RSS / Atom feed | `https://feeds.feedburner.com/TheHackersNews` | On |
 
-For example, to add the Hacker News front page the way it is set up here:
+A new installation starts with these five plus **Hacker News (Y Combinator)** (Hacker News search, `https://hn.algolia.com/api/v1/search_by_date`), which has been removed here. See [Hacker News](#hacker-news) below.
+
+For example, to add The Hacker News the way it is set up here:
 
 | Field | Value |
 | --- | --- |
-| Name | `HackerNews` |
+| Name | `The Hacker News` |
 | Type | RSS / Atom feed |
-| URL | `https://news.ycombinator.com/rss` |
+| URL | `https://feeds.feedburner.com/TheHackersNews` |
 
 ### Hacker News
 
-Hacker News does not need an API key or an account. There are two ways to use it:
+Two different sites have similar names:
 
-- **Front page feed** (RSS / Atom feed, `https://news.ycombinator.com/rss`), as used above. This lists the current front page stories, about 30 at a time. Every story is matched against the watch list. Stories are not filtered for security topics, so avoid short or common words as search terms.
-- **Hacker News search** (built-in, `https://hn.algolia.com/api/v1/search_by_date`). This searches all recent stories for each search term, not just the front page, and keeps only titles that look security related. Each search term adds one request to every scan.
+- **The Hacker News** (thehackernews.com) is a security news site, and the one used here. Its feed, `https://feeds.feedburner.com/TheHackersNews`, is added as an RSS / Atom feed and returns about the 50 latest articles.
+- **Hacker News** (news.ycombinator.com) is Y Combinator's general technology link-sharing site. Most stories are not about security. It is not used here.
+
+If you want Y Combinator's Hacker News as well, it needs no API key or account. There are two ways to add it:
+
+- **Hacker News search** (Hacker News search type, `https://hn.algolia.com/api/v1/search_by_date`). This is a default source on new installations. It searches all stories from the look-back period for each search term and keeps only titles that look security related. Each search term adds one request to every scan.
+- **Front page feed** (RSS / Atom feed, `https://news.ycombinator.com/rss`). This lists the current front page stories, about 30 at a time, and every story is matched against the watch list. Stories are not filtered for security topics, so avoid short or common words as search terms, and older stories are found only if they were on the front page when a scan ran.
 
 ### NVD API key
 
