@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Diagnostics · ThreatMonitor{% endblock %}
+{% macro yes(ok, good="Yes", bad="No") %}<span class="status status-{{ 'ok' if ok else 'error' }}">{{ good if ok else bad }}</span>{% endmacro %}
+{% block content %}
+<header class="page-head">
+  <h1>Diagnostics</h1>
+  <p class="quiet diag-lede">What is running, how ThreatMonitor reaches each source, and what went wrong. Copy the report at the bottom when asking for help.</p>
+  {% for w in env.warnings + net.warnings %}<p class="callout diag-warning">{{ w }}</p>{% endfor %}
+</header>
+
+<h2 class="section-title">This installation</h2>
+<dl class="kv">
+  <dt>Code version</dt><dd>{{ env.commit or 'unknown' }}{% if env.branch %} on {{ env.branch }}{% endif %}{% if env.commit_date %}, {{ env.commit_date }}{% endif %}</dd>
+  <dt>Running since</dt><dd>{{ env.started_at|short_date }} ({{ env.started_at|ago }}){% if env.startup_commit and env.startup_commit != env.commit %} <span class="warn-text">started on {{ env.startup_commit }}, restart needed</span>{% endif %}</dd>
+  <dt>Python</dt><dd>{{ env.python }} <span class="sub mono">{{ env.executable }}</span></dd>
+  <dt>Virtual environment</dt><dd>{{ yes(env.in_venv) }}</dd>
+  <dt>Windows certificate store</dt><dd>{{ yes(env.system_certs, "In use", "Not in use") }}{% if not env.system_certs %} <span class="sub">{{ env.system_certs_reason }}</span>{% endif %}</dd>
+  <dt>Packages</dt><dd>{% for name, v in env.packages.items() %}<span class="pkg{% if not v %} pkg-missing{% endif %}">{{ name }} {{ v or 'missing' }}</span>{% endfor %}</dd>
+  <dt>System</dt><dd>{{ env.platform }} <span class="sub">{{ env.openssl }}</span></dd>
+</dl>
+
+<h2 class="section-title">Network</h2>
+<dl class="kv">
+  <dt>Proxy mode</dt><dd>{{ {'system': 'Use system proxy settings', 'manual': 'Through the proxy set in Settings', 'none': 'Directly, never use a proxy'}.get(net.mode, net.mode) }} <a class="sub" href="/settings">Change in Settings</a></dd>
+  {% if net.mode == 'manual' %}
+  <dt>Proxy address</dt><dd class="mono">{{ net.proxy_url or 'not set' }}</dd>
+  <dt>Proxy login</dt><dd>{{ net.username or 'none' }}{% if net.username %} <span class="sub">password {{ 'saved' if net.password_set else 'not set' }}</span>{% endif %}</dd>
+  <dt>Bypass list</dt><dd>{{ net.no_proxy or 'none' }}</dd>
+  {% endif %}
+  <dt>CA certificate file</dt><dd>{% if net.ca_bundle %}<span class="mono">{{ net.ca_bundle }}</span> {{ yes(net.ca_bundle_exists, "Found", "File not found") }}{% else %}none{% endif %}</dd>
+  {% if net.windows %}
+  <dt>Windows proxy</dt><dd>{% if net.windows.enabled %}{{ net.windows.server or 'on, no server set' }}{% else %}off{% endif %}
+    {% if net.windows.bypass %}<span class="sub">bypass: {{ net.windows.bypass }}</span>{% endif %}
+    {% if net.windows.pac %}<span class="sub warn-text">automatic configuration script: {{ net.windows.pac }} (not supported)</span>{% endif %}</dd>
+  {% endif %}
+  <dt>Environment variables</dt><dd>{% set ns = namespace(any=false) %}{% for k, v in net.env.items() if v %}{% set ns.any = true %}<span class="sub mono">{{ k }}={{ v }}</span>{% endfor %}{% if not ns.any %}none set{% endif %}</dd>
+</dl>
+
+<div class="table-wrap">
+<table class="ledger compact">
+  <thead><tr><th scope="col">Source</th><th scope="col">Requests go</th><th scope="col">Last check</th></tr></thead>
+  <tbody>
+  {% for r in net.routes %}
+    {% set src = (failing|selectattr('name', 'equalto', r.name)|first) %}
+    <tr {% if not r.enabled %}class="is-off"{% endif %}><td>{{ r.name }}<span class="sub mono url-cell">{{ r.url }}</span></td><td>{{ r.route }}</td>
+      <td>{% if not r.enabled %}<span class="quiet">Turned off</span>{% elif src %}<span class="status status-error">Failed</span>{% else %}<span class="quiet">OK or not checked yet</span>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if failing %}
+<h2 class="section-title">Failing sources</h2>
+<ul class="diag-errors">
+  {% for s in failing %}
+  <li><strong>{{ s.name }}</strong> <span class="sub">{{ s.last_run_at|ago }}</span><code>{{ s.last_message }}</code></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<h2 class="section-title" id="certificate">Check a site's certificate</h2>
+<p class="quiet diag-lede">Connects the same way scans do and shows who signed the certificate, without trusting it. If a proxy is inspecting HTTPS, its own certificate authority appears here instead of the site's real one.</p>
+<form class="add-row" method="post" action="/diagnostics/certificate#certificate">
+  <label class="field wide"><span>Address</span><input type="url" name="url" value="{{ probe_url }}" required></label>
+  <button class="btn">Check certificate</button>
+</form>
+{% if probe_error %}<p class="callout diag-warning">Could not check the certificate: {{ probe_error }}</p>{% endif %}
+{% if probe %}
+<div class="probe">
+  {% for v in probe.verdict %}<p class="{{ 'callout' if not probe.in_certifi else 'quiet' }}">{{ v }}</p>{% endfor %}
+  <p class="sub">{{ probe.host }} via {{ probe.route }}, {{ probe.tls_version }}, {{ '%.1f'|format(probe.took) }}s.
+    Root in Python's built-in list: {{ 'yes' if probe.in_certifi else 'no' }}.
+    {% if probe.in_windows is not none %}Root in Windows certificate store: {{ 'yes' if probe.in_windows else 'no' }}.{% endif %}</p>
+  <div class="table-wrap">
+  <table class="ledger compact">
+    <thead><tr><th scope="col">#</th><th scope="col">Certificate</th><th scope="col">Signed by</th><th scope="col">Valid</th></tr></thead>
+    <tbody>
+    {% for c in probe.certs %}
+      <tr><td class="num">{{ loop.index }}</td><td>{{ c.subject }}<span class="sub mono fp">SHA-256 {{ c.sha256 }}</span></td><td>{{ c.issuer }}</td>
+        <td class="sub">{{ c.not_before or '' }} to {{ c.not_after or '' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
+<h2 class="section-title">Recent requests</h2>
+<p class="quiet diag-lede">The last {{ requests_log|length }} web requests made by scans and connection tests, newest first.</p>
+<div class="table-wrap">
+<table class="ledger compact requests">
+  <thead><tr><th scope="col">When</th><th scope="col">Address</th><th scope="col">Via</th><th scope="col">Result</th><th scope="col" class="num">Time</th></tr></thead>
+  <tbody>
+  {% for r in requests_log %}
+    <tr><td class="num nowrap">{{ r.at|short_date }}</td><td class="mono url-cell">{{ r.method }} {{ r.url }}</td><td>{{ r.route }}</td>
+      <td>{% if r.status is not none %}<span class="status status-{{ 'ok' if r.status < 400 or r.status == 304 else 'error' }}">HTTP {{ r.status }}</span>{% else %}<span class="status status-error">Failed</span><span class="sub err">{{ r.error }}</span>{% endif %}</td>
+      <td class="num nowrap">{{ r.duration_ms }} ms</td></tr>
+  {% else %}
+    <tr><td colspan="5" class="quiet">No requests recorded yet. Run a scan or test the connection in Settings.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if requests_log %}
+<form method="post" action="/diagnostics/clear-log" class="diag-clear"><button class="btn btn-small btn-quiet">Clear request log</button></form>
+{% endif %}
+
+<h2 class="section-title">Report to copy</h2>
+<p class="quiet diag-lede">Passwords are hidden. Check it for anything you'd rather not share before sending it on.</p>
+<textarea class="diag-report" id="diag-report" readonly rows="16" spellcheck="false">{{ report }}</textarea>
+<p><button class="btn" type="button" data-copy="diag-report">Copy report</button></p>
+{% endblock %}

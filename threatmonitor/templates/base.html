@@ -22,6 +22,7 @@
         <li><a href="/sources" {% if nav.startswith('source') %}aria-current="page"{% endif %}>Sources</a></li>
         <li><a href="/log" {% if nav == 'log' %}aria-current="page"{% endif %}>Emails sent</a></li>
         <li><a href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}>Settings</a></li>
+        <li><a href="/diagnostics" {% if nav == 'diagnostics' %}aria-current="page"{% endif %}>Diagnostics</a></li>
       </ul>
       <p class="scan-state" id="scan-state" aria-live="polite">
         {% if scanning %}<span class="pulse" aria-hidden="true"></span>Scanning sources{% endif %}

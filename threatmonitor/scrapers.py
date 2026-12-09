@@ -39,13 +39,71 @@ class ProxySession(requests.Session):
 
     proxy_mode = "system"
     proxy_url: str | None = None
+    proxy_password = ""
     no_proxy: list[str] = []
 
     def request(self, method, url, **kwargs):
         if self.proxy_mode == "manual" and self.proxy_url and "proxies" not in kwargs:
             if not _bypass(url, self.no_proxy):
                 kwargs["proxies"] = {"http": self.proxy_url, "https": self.proxy_url}
-        return super().request(method, url, **kwargs)
+        started = time.monotonic()
+        try:
+            resp = super().request(method, url, **kwargs)
+        except Exception as exc:
+            _log_request(method, url, kwargs, None, f"{type(exc).__name__}: {exc}", started)
+            raise
+        _log_request(method, url, kwargs, resp.status_code, None, started)
+        return resp
+
+    def route(self, url: str) -> str:
+        """Plain description of how a request to url will travel, with any credentials hidden."""
+        if self.proxy_mode == "none":
+            return "direct (proxy turned off)"
+        if self.proxy_mode == "manual":
+            if not self.proxy_url:
+                return "direct (no proxy address set)"
+            if _bypass(url, self.no_proxy):
+                return "direct (in the bypass list)"
+            return f"proxy {_hide_credentials(self.proxy_url)}"
+        try:
+            proxies = requests.utils.get_environ_proxies(url)
+        except Exception:  # noqa: BLE001
+            proxies = {}
+        scheme = urlsplit(url).scheme
+        proxy = proxies.get(scheme) or proxies.get("all")
+        return f"system proxy {_hide_credentials(proxy)}" if proxy else "direct (no system proxy)"
+
+
+def _hide_credentials(text: str) -> str:
+    return re.sub(r"://[^/@\s]+@", "://****@", text or "")
+
+
+NETWORK_LOG_KEEP = 500
+
+
+def _log_request(method: str, url: str, kwargs: dict, status: int | None, error: str | None, started: float) -> None:
+    """Record the request for the Diagnostics page. Logging must never break a download."""
+    try:
+        from .db import get_conn, now_iso
+
+        if kwargs.get("params"):
+            url = requests.Request(method, url, params=kwargs["params"]).prepare().url
+        route = session.route(url)
+        if error:
+            error = _hide_credentials(error)
+            if session.proxy_password:
+                for secret in {session.proxy_password, quote(session.proxy_password, safe="")}:
+                    error = error.replace(secret, "****")
+        with get_conn() as conn:
+            row = conn.execute(
+                "INSERT INTO network_log(at, method, url, route, status, error, duration_ms) VALUES (?,?,?,?,?,?,?)",
+                (now_iso(), method.upper(), url[:1000], route, status, (error or None) and error[:2000],
+                 int((time.monotonic() - started) * 1000)),
+            ).lastrowid
+            if row % 50 == 0:
+                conn.execute("DELETE FROM network_log WHERE id <= ?", (row - NETWORK_LOG_KEEP,))
+    except Exception:  # noqa: BLE001
+        log.debug("Could not record request to %s", url, exc_info=True)
 
 
 def _bypass(url: str, no_proxy: list[str]) -> bool:
@@ -79,6 +137,7 @@ def configure_network(settings: dict) -> None:
     mode = settings.get("proxy_mode") or "system"
     session.proxy_mode = mode
     session.proxy_url = proxy_url_from_settings(settings) if mode == "manual" else None
+    session.proxy_password = settings.get("proxy_password") or ""
     session.no_proxy = [h.strip().lower() for h in re.split(r"[,\s;]+", settings.get("proxy_no_proxy") or "")
                         if h.strip()]
     # "system" reads proxy environment variables and the Windows proxy settings; the other modes must not.
@@ -94,12 +153,7 @@ def test_connection(settings: dict, url: str) -> str:
     started = time.monotonic()
     with session.get(url, timeout=TIMEOUT, stream=True) as resp:
         took = time.monotonic() - started
-        route = "direct"
-        if session.proxy_mode == "manual" and session.proxy_url and not _bypass(url, session.no_proxy):
-            route = "through the proxy"
-        elif session.proxy_mode == "system":
-            route = "using the system proxy settings"
-        return f"HTTP {resp.status_code} {resp.reason} from {urlsplit(url).hostname} in {took:.1f}s, {route}."
+        return f"HTTP {resp.status_code} {resp.reason} from {urlsplit(url).hostname} in {took:.1f}s, {session.route(url)}."
 
 
 session = ProxySession()

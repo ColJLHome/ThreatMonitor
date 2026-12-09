@@ -32,6 +32,7 @@ The UI has no login. It listens on `127.0.0.1` by default. Put it behind a rever
 - **Sources**: add, edit or turn off sources. Check one now, or use **Check all now**.
 - **Emails sent**: every digest. Until SMTP is set up, digests are recorded here instead of being sent.
 - **Settings**: scan interval, how many days back to look, how long to keep cached articles, NVD API key, NVD vendor search, SMTP, network proxy.
+- **Diagnostics**: for working out why sources fail. Shows the code version, which Python and packages are in use, whether the Windows certificate store is being used, the proxy settings (ThreatMonitor's, the environment variables and Windows'), and how each source is reached. It warns if ThreatMonitor needs restarting after an update or a package is missing. **Check certificate** shows who signed a site's certificate, which reveals whether a proxy is re-signing HTTPS traffic and whether its root certificate is trusted. **Recent requests** logs the last few hundred web requests from scans and tests, with the route, result and time taken. **Report to copy** gathers all of this as text, with passwords hidden.
 
 ## Running behind a proxy
 
@@ -40,6 +41,8 @@ If every source fails with connection errors, scans probably need to go through 
 1. Set **Connect to sources** to **Through the proxy below**, enter the **Proxy address** (for example `http://proxy.example.com:8080`), and add a username and password if the proxy asks for a login. Save.
 2. Under **Test the connection**, click **Test connection**. It fetches the URL with the saved settings and shows the HTTP status or the error.
 3. If the test fails with `certificate verify failed`, the proxy is inspecting HTTPS traffic and re-signing it with your organisation's own root certificate. ThreatMonitor checks certificates against the operating system's certificate store (the one Windows browsers use, via the `truststore` package), so this normally works as long as IT has installed that root certificate on the machine. If it still fails, export the root certificate as a Base-64 (PEM) file, enter its full path in **CA certificate file**, save and test again.
+
+If it still doesn't work, open **Diagnostics**. Use **Check certificate** on a failing source to see which certificate authority the proxy signs with, and copy the report when asking for help.
 
 After updating from an older version, run `.venv\Scripts\pip install -r requirements.txt` again to get `truststore`. Without it, Python's built-in certificate list is used and the Settings page says so. Set the environment variable `THREATMONITOR_SYSTEM_CERTS=0` to use Python's built-in list even when `truststore` is installed.
 

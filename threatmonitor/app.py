@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import SYSTEM_CERTS, scanner, scrapers
+from . import SYSTEM_CERTS, diagnostics, scanner, scrapers
 from .db import get_conn, get_settings, init_db, now_iso, set_setting
 from .notifier import send_email, smtp_configured
 from .scrapers import SCRAPERS
@@ -654,6 +654,51 @@ def settings_test_email(to: str = Form(...)):
     except Exception as exc:  # noqa: BLE001
         return redirect("/settings", f"Test email failed: {exc}", "error")
     return redirect("/settings", f"Test email sent to {to.strip()}.")
+
+
+@app.get("/diagnostics", response_class=HTMLResponse)
+def diagnostics_page(request: Request):
+    return _render_diagnostics(request)
+
+
+def _render_diagnostics(request: Request, probe: dict | None = None, probe_error: str | None = None,
+                        probe_url: str = "") -> HTMLResponse:
+    with get_conn() as conn:
+        s = get_settings(conn)
+        sources = conn.execute("SELECT * FROM sources ORDER BY name COLLATE NOCASE").fetchall()
+        requests_log = conn.execute("SELECT * FROM network_log ORDER BY id DESC LIMIT 100").fetchall()
+    env = diagnostics.environment()
+    net = diagnostics.network(s, sources)
+    failing = [src for src in sources if src["enabled"] and src["last_status"] == "error"]
+    if not probe_url:
+        probe_url = next((src["url"] for src in failing if src["url"].startswith("https://")), "") \
+            or "https://www.bleepingcomputer.com/feed/"
+    return render(request, "diagnostics.html", env=env, net=net, failing=failing, requests_log=requests_log,
+                  probe=probe, probe_error=probe_error, probe_url=probe_url,
+                  report=diagnostics.report(env, net, failing, requests_log))
+
+
+@app.post("/diagnostics/certificate", response_class=HTMLResponse)
+def diagnostics_certificate(request: Request, url: str = Form(...)):
+    url = url.strip()
+    with get_conn() as conn:
+        s = get_settings(conn)
+    probe, error = None, None
+    try:
+        probe = diagnostics.certificate_probe(s, url)
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+        if s.get("proxy_password"):
+            for secret in {s["proxy_password"], quote(s["proxy_password"], safe="")}:
+                error = error.replace(secret, "****")
+    return _render_diagnostics(request, probe=probe, probe_error=error, probe_url=url)
+
+
+@app.post("/diagnostics/clear-log")
+def diagnostics_clear_log():
+    with get_conn() as conn:
+        conn.execute("DELETE FROM network_log")
+    return redirect("/diagnostics", "Request log cleared.")
 
 
 @app.get("/log", response_class=HTMLResponse)

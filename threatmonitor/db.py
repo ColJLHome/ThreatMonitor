@@ -106,6 +106,18 @@ CREATE TABLE IF NOT EXISTS runs (
     trigger     TEXT NOT NULL DEFAULT 'schedule'
 );
 
+-- Recent outgoing HTTP requests, for the Diagnostics page. Trimmed to the newest few hundred.
+CREATE TABLE IF NOT EXISTS network_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    route       TEXT NOT NULL,                 -- direct | proxy host:port | ...
+    status      INTEGER,                       -- HTTP status, NULL when the request failed
+    error       TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

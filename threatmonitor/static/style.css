@@ -482,6 +482,37 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--teal); outl
   border-top: 1px dashed var(--rule); max-width: 80ch;
 }
 
+/* ------------------------------------------------------------------ diagnostics */
+
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: var(--t-sm); }
+.nowrap { white-space: nowrap; }
+.diag-lede { max-width: 70ch; margin: 0 0 1rem; }
+.page-head .diag-lede { margin-top: .5rem; }
+.diag-warning { margin-top: .75rem; max-width: 80ch; }
+.kv {
+  display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 0; margin: 0 0 1.5rem;
+  background: var(--sheet); border-top: 2px solid var(--ink); max-width: 64rem;
+}
+.kv dt, .kv dd { margin: 0; padding: .55rem .875rem; border-bottom: 1px solid var(--rule); }
+.kv dt { font-weight: 600; font-size: var(--t-sm); color: var(--ink-2); }
+.kv dd { overflow-wrap: anywhere; }
+.pkg { display: inline-block; margin: 0 .4rem .2rem 0; padding: .05rem .45rem; font-size: var(--t-sm); background: var(--teal-wash); border-radius: 2px; }
+.pkg-missing { background: var(--error); color: #fff; }
+.url-cell { overflow-wrap: anywhere; max-width: 30rem; }
+.requests .err { overflow-wrap: anywhere; max-width: 32rem; }
+.diag-errors { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); max-width: 64rem; }
+.diag-errors li { padding: .7rem .875rem; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.diag-errors code { display: block; margin-top: .35rem; font-size: var(--t-sm); overflow-wrap: anywhere; white-space: pre-wrap; color: var(--error); }
+.probe { margin-top: 1rem; max-width: 64rem; }
+.probe .callout { margin-bottom: .5rem; }
+.fp { overflow-wrap: anywhere; }
+.diag-clear { margin-top: .75rem; }
+@media (max-width: 720px) {
+  .kv { grid-template-columns: minmax(0, 1fr); }
+  .kv dt { border-bottom: 0; padding-bottom: 0; }
+}
+.diag-report { width: 100%; max-width: 64rem; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: var(--t-sm); padding: .75rem; }
+
 /* ------------------------------------------------------------------ responsive */
 
 @media (max-width: 960px) {
